@@ -1,0 +1,325 @@
+// 档案：统计、历史、设置与备份
+import {
+  state, load, saveNow, setSetting, deleteUnit, deleteReport, getUnit, setCurrentUnit,
+  unitStage, unitMastery, overviewStats, exportBackup, importBackup, resetAll, streak,
+} from '../store.js';
+import { getEnv, initEnv, setDirectKey, aiStatusText } from '../ai.js';
+import {
+  icon, esc, toast, confirmDialog, ring, fmtDate, fmtDur, fmtClock, download, dayKey, relTime,
+  PERSONAS, INTENSITIES, SUBJECTS,
+} from '../util.js';
+import { ctx } from '../ctx.js';
+
+function heatHTML() {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const dow = (today.getDay() + 6) % 7; // 周一 = 0
+  const monday = new Date(today.getTime() - dow * 86400e3);
+  const weeks = 12;
+  const cells = [];
+  for (let w = weeks - 1; w >= 0; w--) {
+    for (let d = 0; d < 7; d++) {
+      const dt = new Date(monday.getTime() - w * 7 * 86400e3 + d * 86400e3);
+      if (dt > today) { cells.push(`<i class="heat-cell" style="visibility:hidden"></i>`); continue; }
+      const k = dayKey(dt.getTime());
+      const sec = state.seconds[k] || 0;
+      const lv = sec <= 0 ? 0 : sec < 300 ? 1 : sec < 900 ? 2 : sec < 1800 ? 3 : 4;
+      cells.push(`<i class="heat-cell l${lv}" title="${dt.getMonth() + 1}月${dt.getDate()}日 · ${sec ? fmtDur(sec) : '没有学习'}"></i>`);
+    }
+  }
+  const active = Object.values(state.seconds).filter((v) => v > 0).length;
+  return `
+    <div class="card heat-card">
+      <div class="heat-head">
+        <h3>学习热力 · 最近 12 周</h3>
+        <span>有记录 ${active} 天 · 连续 ${streak()} 天</span>
+      </div>
+      <div class="heat">${cells.join('')}</div>
+      <div class="heat-legend">少 <i class="heat-cell l0"></i><i class="heat-cell l1"></i><i class="heat-cell l2"></i><i class="heat-cell l3"></i><i class="heat-cell l4"></i> 多</div>
+    </div>`;
+}
+
+function trendHTML() {
+  const reps = [...state.reports].reverse(); // 旧 → 新
+  const pts = reps.slice(-14);
+  const W = 360, H = 140, PADX = 26, TOP = 16, BOT = 108;
+  const yOf = (v) => BOT - (Math.max(0, Math.min(100, v)) / 100) * (BOT - TOP);
+  const xOf = (i) => pts.length === 1 ? W / 2 : PADX + (i * (W - PADX * 2)) / (pts.length - 1);
+  let svg = '';
+  for (const g of [60, 80]) {
+    svg += `<line x1="${PADX}" x2="${W - PADX}" y1="${yOf(g)}" y2="${yOf(g)}" stroke="var(--line)" stroke-dasharray="3 4" stroke-width="1"/>`;
+  }
+  if (pts.length) {
+    const line = pts.map((r, i) => `${i ? 'L' : 'M'}${xOf(i).toFixed(1)},${yOf(r.score).toFixed(1)}`).join(' ');
+    const area = `${line} L${xOf(pts.length - 1).toFixed(1)},${BOT} L${xOf(0).toFixed(1)},${BOT} Z`;
+    svg += `<defs><linearGradient id="tg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".28"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>`;
+    if (pts.length > 1) svg += `<path d="${area}" fill="url(#tg)"/>`;
+    svg += `<path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+    pts.forEach((r, i) => {
+      svg += `<circle cx="${xOf(i).toFixed(1)}" cy="${yOf(r.score).toFixed(1)}" r="3.6" fill="var(--paper)" stroke="var(--accent)" stroke-width="2"><title>${esc(r.title)} · ${r.score} 分 · ${fmtDate(r.createdAt)}</title></circle>`;
+      if (pts.length <= 8 || i === 0 || i === pts.length - 1 || i === pts.length - 2) {
+        svg += `<text x="${xOf(i).toFixed(1)}" y="${yOf(r.score) - 9}" text-anchor="middle" font-size="9.5" fill="var(--ink-2)" font-family="var(--mono)">${r.score}</text>`;
+      }
+    });
+  }
+  return `
+    <div class="card trend-card">
+      <h3>讲解得分走势</h3>
+      <div class="muted" style="font-size:12.5px;margin-bottom:8px">${pts.length ? `最近 ${pts.length} 次讲解 · 平均 ${Math.round(pts.reduce((a, r) => a + r.score, 0) / pts.length)} 分` : '还没有讲解记录'}</div>
+      ${pts.length ? `<svg class="trend-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="讲解得分走势">${svg}</svg>`
+        : `<div class="empty" style="padding:26px 10px">${icon('sparkle')}讲完第一次，这里就会画出你的第一条曲线。</div>`}
+    </div>`;
+}
+
+function settingsHTML() {
+  const env = getEnv();
+  const s = state.settings;
+  const server = env.mode === 'server';
+  return `
+    <div class="sec-head" id="settings"><h2>${icon('settings')} 设置</h2></div>
+    <div class="card settings-card" style="${server ? '' : 'border-color:var(--line-2)'}">
+      <h3>模型通道</h3>
+      <p>让 AI 学生听你讲、出题、判分、答追问，都需要一个 OpenAI 兼容的模型接口（默认 DeepSeek）。</p>
+      ${server ? `
+        <div class="set-note">${icon('check')}<span><b>本地服务模式</b>：已连接本机 server.py，API Key 放在项目根目录的 <code style="font-family:var(--mono);font-size:12px">.env</code> 里，不会出现在页面上。当前模型：<b>${esc(s.model || env.model)}</b>${env.hasKey ? '' : '（尚未配置 Key，请编辑 .env 后重启服务）'}</span></div>
+      ` : `
+        <div class="set-note" style="background:var(--amber-soft);color:var(--amber)">${icon('info')}<span><b>直连模式</b>：当前页面没有连上本机 server.py，所以需要在这里填 API Key（只保存在这个浏览器的 localStorage 里）。更推荐双击 <code style="font-family:var(--mono);font-size:12px">start.bat</code> 用本地服务模式。</span></div>
+        <div class="settings-grid" style="margin-bottom:14px">
+          <div class="field">
+            <label for="st-key">API Key</label>
+            <input class="input" id="st-key" type="password" placeholder="sk-..." value="${esc(s.apiKey || '')}" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="st-model">模型</label>
+            <input class="input" id="st-model" placeholder="deepseek-chat" value="${esc(s.model || '')}" autocomplete="off">
+          </div>
+          <div class="field" style="grid-column:1/-1">
+            <label for="st-base">接口地址</label>
+            <input class="input" id="st-base" placeholder="https://api.deepseek.com/v1" value="${esc(s.baseUrl || '')}" autocomplete="off">
+          </div>
+        </div>
+      `}
+      <div class="settings-grid">
+        ${server ? `
+        <div class="field">
+          <label for="st-model2">覆盖模型名（可选）</label>
+          <input class="input" id="st-model2" placeholder="留空则跟随 .env 里的 TALKBACK_MODEL" value="${esc(s.model || '')}" autocomplete="off">
+        </div>` : '<div></div>'}
+        <div class="field">
+          <label for="st-openmaic">上课入口（OpenMAIC 地址）</label>
+          <input class="input" id="st-openmaic" placeholder="http://localhost:3000" value="${esc(s.openmaicUrl || 'http://localhost:3000')}" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="st-persona">默认 AI 学生人设</label>
+          <select class="select" id="st-persona">
+            ${Object.entries(PERSONAS).map(([k, v]) => `<option value="${k}" ${s.persona === k ? 'selected' : ''}>${esc(v.name)} — ${esc(v.desc)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label for="st-intensity">默认追问强度</label>
+          <select class="select" id="st-intensity">
+            ${Object.entries(INTENSITIES).map(([k, v]) => `<option value="${k}" ${s.intensity === k ? 'selected' : ''}>${esc(v.name)} — ${esc(v.desc)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:16px">
+        <label style="display:flex;align-items:center;gap:8px;font-size:13.5px;color:var(--ink-2);cursor:pointer">
+          <input type="checkbox" id="st-voice" ${s.voiceOn ? 'checked' : ''} style="accent-color:var(--jade);width:16px;height:16px"> 听完后让 AI 学生把总评念出来（浏览器朗读）
+        </label>
+        <button class="btn primary" id="btn-save-settings" type="button">${icon('check')} 保存设置</button>
+      </div>
+      <div class="muted" style="font-size:12.5px;margin-top:14px;line-height:1.7">当前通道：${esc(aiStatusText())}${server ? ` · 接口 ${esc(env.base || '')}` : ''}</div>
+    </div>`;
+}
+
+export async function render(page, params = {}) {
+  const stats = overviewStats();
+  const env = getEnv();
+
+  page.innerHTML = `
+    <div class="page-head">
+      <div>
+        <div class="eyebrow">Archive · 档案</div>
+        <h1 class="page-title">学习档案</h1>
+        <p class="page-sub">你讲过几次、哪里卡住过、什么时候回来复习——都记在这里，只存在这台电脑上。</p>
+      </div>
+      <div class="head-actions">
+        <button class="btn sm" id="btn-export" type="button">${icon('download')} 导出备份</button>
+        <button class="btn sm" id="btn-import" type="button">${icon('upload')} 导入备份</button>
+        <input type="file" id="file-import" accept=".json,application/json" hidden>
+      </div>
+    </div>
+
+    <div class="stat-grid">
+      <div class="card stat"><div class="stat-ico">${icon('flame')}</div><div class="stat-num">${stats.streak}<small>天</small></div><div class="stat-label">连续学习</div></div>
+      <div class="card stat"><div class="stat-ico">${icon('clock')}</div><div class="stat-num">${stats.minutes}<small>分钟</small></div><div class="stat-label">累计讲解 ${stats.reports} 次</div></div>
+      <div class="card stat"><div class="stat-ico">${icon('award')}</div><div class="stat-num">${stats.avgScore == null ? '—' : stats.avgScore}<small>${stats.avgScore == null ? '' : '分'}</small></div><div class="stat-label">讲解平均分</div></div>
+      <div class="card stat"><div class="stat-ico">${icon('target')}</div><div class="stat-num">${stats.mastery}<small>%</small></div><div class="stat-label">卡片平均掌握 · ${stats.cards} 张</div></div>
+    </div>
+
+    <div class="two-col">
+      ${heatHTML()}
+      ${trendHTML()}
+    </div>
+
+    <div class="sec-head"><h2>讲解报告 <span class="count">${state.reports.length}</span></h2></div>
+    ${state.reports.length ? state.reports.map((r) => {
+      const unit = r.unitId ? getUnit(r.unitId) : null;
+      return `
+      <div class="card report-row" data-report="${esc(r.id)}" role="button" tabindex="0">
+        <div class="r-main">
+          <div class="r-title">${esc(r.title)}</div>
+          <div class="r-meta">
+            <span class="tag">${esc(unit?.subject || r.subject || '自由讲解')}</span>
+            <span>${fmtDate(r.createdAt)}</span>
+            <span>${r.durationSec > 1 ? fmtDur(r.durationSec) : '文字讲稿'}</span>
+            <span>${r.feedback.questions.length} 个追问</span>
+            ${r.answers && Object.keys(r.answers).length ? `<span class="tag jade">已答 ${Object.keys(r.answers).length} 问</span>` : ''}
+          </div>
+        </div>
+        <div class="r-score">${r.score}<small> 分</small></div>
+      </div>`;
+    }).join('') : `
+      <div class="card panel">
+        <div class="empty">${icon('studio')}还没有讲解报告。<a href="#/studio" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px">去录制棚讲第一段</a>，或者先<a href="#/report?demo=1" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px">看一份示例报告</a>。</div>
+      </div>`}
+
+    <div class="sec-head"><h2>全部专题 <span class="count">${state.units.length}</span></h2></div>
+    ${state.units.length ? `<div class="unit-list">${state.units.map((u) => {
+      const st = unitStage(u);
+      const m = unitMastery(u);
+      return `
+      <div class="card unit-row" data-gounit="${esc(u.id)}" role="button" tabindex="0">
+        <div class="u-steps">${[st.classDone, st.quizDone, st.talkDone].map((d) => `<span class="u-dot ${d ? 'on' : ''}"></span>`).join('')}</div>
+        <div class="u-main">
+          <div class="u-title">${esc(u.title)}</div>
+          <div class="u-meta">
+            <span class="tag">${esc(u.subject)}</span>
+            ${st.bestQuiz != null ? `<span>写题 ${st.bestQuiz} 分</span>` : ''}
+            ${st.lastReport ? `<span>讲解 ${st.lastReport.score} 分 · ${relTime(st.lastReport.createdAt)}</span>` : '<span>还没讲过</span>'}
+            <span>${esc(m.level)}</span>
+          </div>
+        </div>
+        <div class="mini-ring">${ring(m.score, { size: 46, stroke: 4 })}</div>
+        <button class="icon-x u-del" type="button" data-delunit title="删除专题">${icon('trash')}</button>
+      </div>`;
+    }).join('')}</div>` : `<div class="card panel"><div class="empty">${icon('flow')}还没有专题。<a href="#/flow" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px">去「今天」开一个</a>。</div></div>`}
+
+    ${settingsHTML()}
+
+    <div class="sec-head"><h2>${icon('shield')} 数据与隐私</h2></div>
+    <div class="card settings-card">
+      <h3>所有东西都在你这台电脑上</h3>
+      <p>专题、报告、错题、卡片存在浏览器的 localStorage 里；录像存在 IndexedDB 里，不会上传到任何服务器。只有讲稿文字会在你点「让 AI 听」时发给模型服务。</p>
+      <div class="btn-row">
+        <button class="btn" id="btn-export2" type="button">${icon('download')} 导出备份（JSON，不含视频）</button>
+        <button class="btn" id="btn-import2" type="button">${icon('upload')} 导入备份</button>
+        <button class="btn danger" id="btn-reset" type="button">${icon('trash')} 清空全部数据</button>
+      </div>
+      <div class="muted" style="font-size:12px;margin-top:12px">备份文件包含专题、报告、题目、错题与复习卡片；录像留在本机，不在备份里。</div>
+    </div>`;
+
+  // ---------- 事件 ----------
+  const goReport = (el) => {
+    const id = el.dataset.report;
+    ctx.navigate(`#/report?id=${esc(id)}`);
+  };
+  page.querySelectorAll('[data-report]').forEach((el) => {
+    el.addEventListener('click', () => goReport(el));
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') goReport(el); });
+  });
+  page.querySelectorAll('[data-gounit]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('[data-delunit]')) return;
+      setCurrentUnit(el.dataset.gounit);
+      ctx.navigate('#/flow');
+    });
+    el.querySelector('[data-delunit]')?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const u = getUnit(el.dataset.gounit);
+      if (!u) return;
+      const ok = await confirmDialog({
+        title: '删除这个专题？', danger: true, okText: '删除',
+        message: `「${esc(u.title)}」以及它的 ${u.quizIds.length} 次练习、${u.reportIds.length} 份报告、相关错题和卡片都会被删除，无法恢复。`,
+      });
+      if (!ok) return;
+      deleteUnit(u.id);
+      toast('专题已删除');
+      ctx.rerender();
+    });
+  });
+
+  const exportNow = () => {
+    download(`讲回去_备份_${dayKey()}.json`, exportBackup(), 'application/json;charset=utf-8');
+    toast('备份已导出');
+  };
+  page.querySelector('#btn-export')?.addEventListener('click', exportNow);
+  page.querySelector('#btn-export2')?.addEventListener('click', exportNow);
+  const fileInput = page.querySelector('#file-import');
+  const pickImport = () => fileInput.click();
+  page.querySelector('#btn-import')?.addEventListener('click', pickImport);
+  page.querySelector('#btn-import2')?.addEventListener('click', pickImport);
+  fileInput.addEventListener('change', async () => {
+    const f = fileInput.files && fileInput.files[0];
+    if (!f) return;
+    try {
+      const text = await f.text();
+      const data = JSON.parse(text);
+      const ok = await confirmDialog({
+        title: '导入备份会覆盖当前数据', okText: '导入并覆盖',
+        message: `备份里有 ${(data.units || []).length} 个专题、${(data.reports || []).length} 份报告、${(data.cards || []).length} 张卡片。当前浏览器里的数据会被替换（视频不清空）。`,
+      });
+      if (!ok) { fileInput.value = ''; return; }
+      importBackup(data);
+      toast('导入成功');
+      setTimeout(() => ctx.rerender(), 200);
+    } catch (e) {
+      toast(`导入失败：${e.message || '文件格式不对'}`, 'err', 5000);
+      fileInput.value = '';
+    }
+  });
+
+  page.querySelector('#btn-reset')?.addEventListener('click', async () => {
+    const ok = await confirmDialog({
+      title: '清空全部数据？', danger: true, okText: '清空',
+      message: '所有专题、讲解报告、录像、错题、卡片和学习记录都会被删除，且无法恢复。建议先导出备份。',
+    });
+    if (!ok) return;
+    await resetAll();
+    toast('已清空');
+    setTimeout(async () => { await initEnv(); ctx.rerender(); }, 200);
+  });
+
+  page.querySelector('#btn-save-settings')?.addEventListener('click', async () => {
+    const s = state.settings;
+    if (env.mode !== 'server') {
+      const key = page.querySelector('#st-key')?.value.trim() || '';
+      const model = page.querySelector('#st-model')?.value.trim() || '';
+      const base = page.querySelector('#st-base')?.value.trim() || '';
+      setSetting('apiKey', key);
+      setSetting('model', model);
+      setSetting('baseUrl', base);
+      setDirectKey(!!key);
+    } else {
+      const model2 = page.querySelector('#st-model2')?.value.trim() || '';
+      setSetting('model', model2);
+    }
+    setSetting('openmaicUrl', page.querySelector('#st-openmaic').value.trim() || 'http://localhost:3000');
+    setSetting('persona', page.querySelector('#st-persona').value);
+    setSetting('intensity', page.querySelector('#st-intensity').value);
+    setSetting('voiceOn', page.querySelector('#st-voice').checked);
+    saveNow();
+    await initEnv();
+    toast('设置已保存');
+    ctx.rerender();
+  });
+
+  if (params.focus === 'settings') {
+    setTimeout(() => {
+      const el = document.getElementById('settings');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+  }
+}
+
+export function unmount() {}

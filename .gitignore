@@ -1,0 +1,21 @@
+# 密钥与本机配置
+.env
+.env.local
+*.key
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# 本地临时文件
+*.log
+_tmp/
+node_modules/

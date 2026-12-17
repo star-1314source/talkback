@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: JavaScript syntax check (ES modules)
+        run: |
+          fail=0
+          for f in $(find app/js -name '*.js'); do
+            if node --input-type=module --check < "$f"; then
+              echo "ok   $f"
+            else
+              echo "FAIL $f"; fail=1
+            fi
+          done
+          exit $fail
+
+      - name: Python syntax check
+        run: python -m py_compile server.py
+
+      - name: Guard against committed secrets
+        run: |
+          if git ls-files | grep -qE '(^|/)\.env(\.local)?$'; then
+            echo ".env / .env.local must never be committed"; exit 1
+          fi
+          if grep -rnE 'sk-[A-Za-z0-9]{20,}' app server.py README.md; then
+            echo "Hardcoded API key pattern found"; exit 1
+          fi
+          echo "no secrets found"
