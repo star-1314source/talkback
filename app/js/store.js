@@ -23,7 +23,7 @@ export const RETEST_MS = 12 * 3600e3;
 
 function defaults() {
   return {
-    version: 3,
+    version: 4,
     settings: {
       theme: 'light',
       apiKey: '',
@@ -32,6 +32,8 @@ function defaults() {
       persona: 'peer',
       intensity: 'medium',
       openmaicUrl: 'http://localhost:3000',
+      hubUrl: 'http://127.0.0.1:8001',
+      hubAuto: true,
       voiceOn: true,
     },
     units: [],
@@ -44,6 +46,7 @@ function defaults() {
     profile: { note: '', bridges: [], subjects: {}, updatedAt: null },
     kpStats: {},
     kbMetrics: { queries: 0, hits: 0 },
+    hub: { url: '', lastSyncAt: null, lastResult: null, health: null },
     logs: [],
     seconds: {},
     currentUnitId: null,
@@ -68,6 +71,9 @@ function normalizeState() {
   if (!Array.isArray(state.profile.bridges)) state.profile.bridges = [];
   if (!state.profile.subjects || typeof state.profile.subjects !== 'object') state.profile.subjects = {};
   if (typeof state.profile.note !== 'string') state.profile.note = '';
+  if (!state.hub || typeof state.hub !== 'object') state.hub = { url: '', lastSyncAt: null, lastResult: null, health: null };
+  if (state.settings && !state.settings.hubUrl) state.settings.hubUrl = 'http://127.0.0.1:8001';
+  if (state.settings && state.settings.hubAuto === undefined) state.settings.hubAuto = true;
   for (const m of state.memory) {
     if (!Array.isArray(m.traceIds)) m.traceIds = [];
     if (m.evidence == null) m.evidence = m.traceIds.length || 1;
@@ -90,6 +96,14 @@ export function load() {
 }
 
 let saveTimer = null;
+// 学习数据保存后的回调（由 hub.js 注册：触发 DeepTutor 自动同步）
+let persistHook = null;
+export function setPersistHook(fn) { persistHook = fn; }
+function notifyPersist() {
+  if (!persistHook) return;
+  try { persistHook(); } catch (e) { /* 自动同步出错不影响本地保存 */ }
+}
+
 export function save() {
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
@@ -99,12 +113,14 @@ export function save() {
     } catch (e) {
       console.warn('[store] 保存失败（可能是空间已满）', e);
     }
+    notifyPersist();
   }, 60);
 }
 
 export function saveNow() {
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
   try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { console.warn(e); }
+  notifyPersist();
 }
 
 export function setSetting(k, v) {

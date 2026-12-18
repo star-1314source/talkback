@@ -32,7 +32,7 @@ from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent
 APP_DIR = ROOT / "app"
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 
 DEFAULT_BASE = "https://api.deepseek.com/v1"
 DEFAULT_MODEL = "deepseek-chat"

@@ -1238,6 +1238,20 @@ kbd { font-family: var(--mono); font-size: 11.5px; border: 1px solid var(--line-
 .mem3-conflict > .ico { width: 14px; height: 14px; flex: none; }
 .mem3-conflict .btn { height: 24px; padding: 0 8px; font-size: 11.5px; }
 
+/* v2.2 · DeepTutor 学习中枢卡片 */
+.hub-card { margin-top: 14px; }
+.hub-card .hint { font-size: 12.5px; color: var(--muted); line-height: 1.7; margin: 0 0 10px; }
+.hub-status { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink-2); margin: 10px 0 12px; line-height: 1.6; }
+.hub-status b { font-weight: 600; color: var(--ink); }
+.hub-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--muted); opacity: .55; }
+.hub-dot.ok { background: var(--ok, #2f9e6f); opacity: 1; box-shadow: 0 0 0 3px rgba(47, 158, 111, .14); }
+.hub-dot.bad { background: var(--danger, #c94a4a); opacity: 1; box-shadow: 0 0 0 3px rgba(201, 74, 74, .14); }
+.hub-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.hub-last { margin-top: 10px; font-size: 12px; color: var(--muted); line-height: 1.65; }
+@media (max-width: 520px) {
+  .hub-actions .btn { flex: 1 1 100%; justify-content: center; }
+}
+
 @media (max-width: 780px) {
   .practice-setup { grid-template-columns: 1fr 1fr; }
   .practice-setup .field:first-child { grid-column: 1 / -1; }
@@ -1249,3 +1263,6 @@ kbd { font-family: var(--mono); font-size: 11.5px; border: 1px solid var(--line-
   .pref-row .input { min-width: 0; width: 100%; }
   .corr-opts { flex-direction: column; }
 }
+.hub-auto { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; color: var(--ink-2); line-height: 1.6; margin: 2px 0 4px; cursor: pointer; user-select: none; }
+.hub-auto input { margin-top: 2px; accent-color: var(--accent); width: 15px; height: 15px; flex: none; }
+.hub-auto b { font-weight: 600; color: var(--ink); }

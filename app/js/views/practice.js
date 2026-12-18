@@ -9,6 +9,7 @@ import {
   icon, esc, toast, fmtDate, uid, demoQuiz, snip,
 } from '../util.js';
 import { ctx } from '../ctx.js';
+import { mergedContext } from '../hub.js';
 
 const P = {
   page: null, unitId: null, unit: null,
@@ -234,13 +235,21 @@ async function startGenerate(demo) {
       : `围绕「${topic}」出 ${P.count} 道题，大概需要 10~20 秒`,
   );
   try {
-    const kb = unit ? kbChunks(unit).slice(0, 18) : [];
+    const localKb = unit ? kbChunks(unit).slice(0, 18) : [];
     const plan = unit ? kpDifficultyPlan(unit) : [];
     const avoid = recentStems(P.unitId);
+    // 本地上下文 + DeepTutor 学习中枢（知识库命中 + 三层记忆 + 长期画像）合并后一起出题
+    const query = `${topic} ${P.weak.join(' ')} ${kps.join(' ')}`;
+    const ctxData = await mergedContext(unit, query, {
+      localKb,
+      localMemory: memoryPrompt(P.unitId, query),
+      localProfile: profilePrompt(P.unitId),
+      k: 4,
+    });
     const items = await genQuiz({
-      topic, subject: P.subject, notes: P.notes, kb, weak: P.weak,
-      memory: memoryPrompt(P.unitId, `${topic} ${P.weak.join(' ')} ${kps.join(' ')}`),
-      profile: profilePrompt(P.unitId),
+      topic, subject: P.subject, notes: P.notes, kb: ctxData.kb, weak: P.weak,
+      memory: ctxData.memory,
+      profile: ctxData.profile,
       avoid, keypoints: kps, count: P.count, difficulty: P.difficulty,
       plan: P.retestActive ? P.retestKps.map((k) => ({ kp: k, difficulty: 'hard', why: '保持测试' })) : plan,
       retest: P.retestActive ? P.retestKps : [],

@@ -10,6 +10,7 @@
 ![语音转写](https://img.shields.io/badge/语音转写-本地%20Whisper-1c7257?labelColor=1b2130)
 ![OpenMAIC](https://img.shields.io/badge/上课-内嵌%20OpenMAIC-c8452b?labelColor=1b2130)
 ![DeepTutor 机制](https://img.shields.io/badge/DeepTutor%20机制-知识库%20·%20门槛%20·%20保持测试%20·%20三层记忆-c8452b?labelColor=1b2130)
+![DeepTutor 学习中枢](https://img.shields.io/badge/DeepTutor%20学习中枢-接入原生存储%20·%20自动同步-1c7257?labelColor=1b2130)
 
 ![内嵌 OpenMAIC 课堂](docs/screenshots/v2-classroom.jpg)
 
@@ -17,7 +18,7 @@
 
 ## 这是什么
 
-**讲回去（TalkBack）v2.1** 把三件本来就该连在一起的事做成了一个工作台——不是三个并排的标签页，而是**同一份学习记录**流过四个环节：
+**讲回去（TalkBack）v2.2** 把三件本来就该连在一起的事做成了一个工作台——不是三个并排的标签页，而是**同一份学习记录**流过四个环节：
 
 ```
 ① 上课 · OpenMAIC     ② 写题 · 学习台        ③ 讲回去 · TalkBack       ④ 复习 · 学习台
@@ -140,7 +141,7 @@ TalkBack 的「上课」页会自动探测并区分三种情况：**没启动**�
 | DeepTutor 的思路 | 长期个性化学习台：知识库 → 诊断 → 练习 → 掌握 → 复习 → 记忆 | **第 2、4 步**：知识清单作出题依据；`state.memory` 可审计记忆（盲点/误区，带来源可删）；错题本；SM-2 间隔复习；掌握度；复习页「掌握路径」三列 |
 | **讲回去 TalkBack** | 你讲，AI 听 → 追问 / 纠错 / 补讲 | **第 3 步「讲回去」**：录制 / 导入 / 本地 Whisper / 手写识别 / 反馈报告；报告与错题回流到卡片与记忆 |
 
-> DeepTutor 本身没有被打包进这个仓库（它是一套较重的 Python 后端）。这里落地的是它的学习机制，而不是它的代码；边界与取舍见 [docs/创建思路.md](docs/创建思路.md)。
+> v2.1 先在 TalkBack 内部落地了 DeepTutor 的学习机制（知识库、门槛掌握、保持测试、三层记忆）；**v2.2 起把本机的 DeepTutor 真正接入当骨架**：专题与课堂自动同步进 DeepTutor 的原生存储（知识库 / 三层记忆 / 笔记本），出题和讲评再从 DeepTutor 读回上下文——两个方向共用同一份数据。接入细节见 [docs/DeepTutor学习中枢.md](docs/DeepTutor学习中枢.md)。
 > 没有安装 OpenMAIC 也能正常用：可以进课堂页按引导启动，或者在专题页手动记要点 / 按行收。
 
 ---
@@ -160,6 +161,20 @@ v2.0 做完了「上课 → 写题 → 讲回去 → 复习」的骨架；v2.1 �
 | **学习分析与导出** | 档案页新增：7 天排期柱状图（含保持测试到期数）、知识库指标、最近操作日志、分层记忆面板、偏好设置；**一键导出 Anki 卡片**（TSV，直接导入 Anki） |
 
 > 数据层向后兼容：旧版 `talkback.v1`（v2）数据打开时自动补齐新字段，不丢知识清单、记忆、报告和卡片。
+
+---
+
+## v2.2：接入 DeepTutor 学习中枢（自动同步）
+
+v2.2 不再只是「参考 DeepTutor 的机制」，而是把本机跑着的 [DeepTutor](https://github.com/HKUDS/DeepTutor) 当骨架接进来：**数据写进 DeepTutor 的原生存储，任何项目都能再读回去**。
+
+- **TalkBack → DeepTutor（自动 + 手动）**：档案页新增「DeepTutor 学习中枢」卡片（默认地址 `http://127.0.0.1:8001`）。每次新增讲回去报告 / 测验 / 错题 / 记忆 / 要点 / 资料 / 偏好，保存后约 2.5 秒**自动**把变化推给 DeepTutor（内容签名没变就不推）；也可以点「同步全部专题到 DeepTutor」一次性推送。默认开启，可在卡片里关闭。
+- **数据落到 DeepTutor 哪里**：每个专题变成 DeepTutor 知识库（6 类 Markdown 文档：知识清单与掌握情况、课程资料、笔记、报告、错题），同时写三层记忆（L1 证据 → L2 `talkback.md` 盲点 / 误区 → L3 偏好）和笔记本「讲回去 · 错题本」；掌握度（门槛 / 保持测试）和错题快照也记在中枢索引里。
+- **OpenMAIC → DeepTutor（每节课自动同步回去）**：`scripts/hub-watch.mjs` 守护进程每 15 秒扫描 OpenMAIC 的课堂表，新生成或更新过的课堂自动整理成大纲 / 逐幕讲义 / 要点笔记 / 课堂文字稿推送给 DeepTutor；`启动OpenMAIC.bat` 会自动启动它（单实例锁，DeepTutor 没开时安静等待重试）。标题和某个专题高度相似时会自动并入该专题知识库。
+- **DeepTutor → 其他项目（统一读取）**：`GET /api/hub/context?unitId=&q=` 返回知识库命中（优先 DeepTutor RAG，不可用时降级词法检索）、L2 记忆条目（带引用）、L3 偏好、掌握度和错题；`GET /api/hub/export` 可导出专题；`GET /api/hub/units` 总览。TalkBack 的写题和讲评会先拉这份上下文，再与本地资料 / 记忆 / 画像合并后交给模型。
+- **降级**：DeepTutor 没开、没配嵌入模型都不影响讲回去正常使用——自动同步静默跳过并等下次重试；DeepTutor 的知识库没嵌入时退化为 `raw_only`，检索走镜像词法兜底。
+
+完整架构、接口表、存储位置、启动顺序与排查见 **[docs/DeepTutor学习中枢.md](docs/DeepTutor学习中枢.md)**；DeepTutor 仓库内对应说明是 `docs-for-dev/HUB.md`。
 
 ---
 
@@ -256,6 +271,7 @@ TalkBack/
 │       ├── ai.js             # 环境探测、模型调用、六个任务（反馈/判分/出题/批改/手写识别/课堂整理），含自适应难度与引用注入
 │       ├── asr.js            # 本地语音转写：音轨解码 → Whisper（WASM）→ 简体转换
 │       ├── recorder.js       # MediaRecorder + Web Speech API 封装
+│       ├── hub.js            # v2.2 DeepTutor 学习中枢桥接：快照推送 / 自动同步 / 上下文回读合并
 │       ├── util.js           # 图标、弹窗、格式化、示例数据
 │       └── views/            # flow / classroom / studio / report / practice / review / archive
 ├── server.py                 # 零依赖本地服务：静态托管 + /api/health + /api/openmaic + /api/chat 代理
@@ -264,6 +280,7 @@ TalkBack/
 ├── docs/
 │   ├── 创建思路.md            # 三引擎一闭环的架构与取舍
 │   ├── DeepTutor机制对照.md    # v2.1 逐条对照 DeepTutor 的机制矩阵、验收证据与边界
+│   ├── DeepTutor学习中枢.md    # v2.2 把 DeepTutor 当骨架：架构、接口、存储、自动同步与排查
 │   └── screenshots/          # README 截图（v2 / v2.1）
 └── .github/workflows/        # Pages 自动部署 + CI 语法检查
 ```
@@ -336,6 +353,12 @@ v2.1 起「已掌握」要求分数 ≥80 **并且所有要点都过门槛**：�
 **「挂课程资料」有什么要求？**
 把讲义或笔记按段落粘进去即可（每段 1~3 句话最佳），没配 Key 也能检索和显示引用；配了 Key 后模型出题时会按编号 `[K#]` 引用命中段落。资料只存在本机浏览器，不会自动上传。
 
+**自动同步什么时候触发？DeepTutor 没开怎么办？**
+讲回去里每次保存学习记录（新报告、测验、错题、记忆、要点、资料、偏好）后约 2.5 秒自动推送，内容没变化不会重复推；档案页卡片可查看上次同步时间、也可以关掉自动同步改用手动。DeepTutor 没开时自动同步会安静跳过（卡片上会提示上次没连上），下次保存再重试，不影响讲回去本身的使用。OpenMAIC 那边由 `scripts/hub-watch.mjs` 每 15 秒检查新生成 / 更新过的课堂，DeepTutor 后端起好之后会自动补推。
+
+**DeepTutor 里的知识库状态显示 `raw_only`？**
+说明 DeepTutor 还没配好嵌入模型：文档已经以原文镜像存进去了，检索会自动走词法等兜底；按 [docs/DeepTutor学习中枢.md](docs/DeepTutor学习中枢.md) 配好本地嵌入服务后，在档案页再点一次「同步全部专题到 DeepTutor」（或等自动同步）就会建索引变成 `indexed`。
+
 **录像会不会丢？**
 换浏览器、清缓存、无痕窗口或导入备份后，录像不会跟着走（备份 JSON 故意不含视频）。报告文字、知识清单、记忆、题目、卡片都还在。
 
@@ -356,8 +379,11 @@ v2.1 起「已掌握」要求分数 ≥80 **并且所有要点都过门槛**：�
 - [x] **v2.1** 错题订正（第二次作答、补记证据、错误类型标签）
 - [x] **v2.1** 三层可审计记忆（L1 证据 → L2 事实 / 合并 / 冲突 → L3 画像）
 - [x] **v2.1** 学习分析（7 天排期、知识库指标、操作日志）+ Anki TSV 导出
+- [x] **v2.2** 接入 DeepTutor 学习中枢：专题 / 报告 / 错题 / 记忆写入 DeepTutor 知识库、三层记忆与笔记本
+- [x] **v2.2** 自动同步：TalkBack 学习记录变化后自动推送；OpenMAIC 每节课生成 / 更新后自动推送（`hub-watch.mjs`）
+- [x] **v2.2** 出题与讲评回读 DeepTutor 上下文（知识库命中 + 跨项目记忆 + 长期画像）
+- [x] **v2.2** OpenMAIC 课堂与讲回去专题自动桥接（按标题自动并入专题知识库）
 - [ ] 导出 Anki `.apkg`（当前为 TSV，可直接导入）
-- [ ] OpenMAIC 课程与专题自动桥接（导出 / 深链）
 - [ ] 讲解视频的逐句时间戳，点击文字跳到录像对应位置
 - [ ] 同一专题多次讲解的对比（哪里进步了、哪里又卡住了）
 - [ ] 可选的 DeepTutor Web UI 内嵌入口

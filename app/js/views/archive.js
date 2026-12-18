@@ -6,6 +6,7 @@ import {
   deleteMemory, resolveMemoryConflict, MEMORY_KINDS,
 } from '../store.js';
 import { getEnv, initEnv, setDirectKey, aiStatusText } from '../ai.js';
+import { HUB_DEFAULT, hubHealth, pushToDeepTutor, cancelAutoSync } from '../hub.js';
 import {
   icon, esc, toast, confirmDialog, ring, fmtDate, fmtDur, fmtClock, download, dayKey, relTime, snip,
   PERSONAS, INTENSITIES, SUBJECTS,
@@ -177,6 +178,46 @@ function memoryPanelHTML() {
     </div>`;
 }
 
+function hubHTML() {
+  const hub = state.hub || {};
+  const url = state.settings?.hubUrl || hub.url || HUB_DEFAULT;
+  const health = hub.health;
+  const res = hub.lastResult;
+  let status = '<span class="hub-dot"></span>尚未检测连接';
+  if (health && health.ok) {
+    status = `<span class="hub-dot ok"></span>已连接 DeepTutor <b>v${esc(health.version || '?')}</b> · 已入库 ${health.units || 0} 个专题 / ${health.classes || 0} 个课堂`;
+  } else if (hub.healthAt) {
+    status = '<span class="hub-dot bad"></span>上次检测未连上——请确认 DeepTutor 后端（默认 8001 端口）在运行';
+  }
+  const autoOn = state.settings?.hubAuto !== false;
+  const autoNote = autoOn
+    ? (hub.autoError ? ` · 自动同步上次没连上（${relTime(hub.autoError.at)}），下次保存学习记录时会自动重试` : (hub.autoSyncedAt ? ` · 自动同步最近一次：${relTime(hub.autoSyncedAt)}` : ''))
+    : ' · 自动同步已关闭';
+  const syncLine = res
+    ? `上次同步：${relTime(hub.lastSyncAt)}${res.auto ? '（自动）' : ''} · ${res.units} 个专题${res.kb ? ` · ${res.kb.filter((k) => k.status === 'indexed').length} 个已建索引` : ''}${res.kb && res.kb.some((k) => k.status === 'raw_only') ? '（部分只存了原文，配好嵌入模型后重同步即可建索引）' : ''}${autoNote}`
+    : `还没有同步过。同步后，DeepTutor 的知识库、三层记忆和笔记本里就会出现你的专题数据。${autoOn ? '已开启自动同步：之后每次新增报告、测验、错题、记忆或要点，都会自动推给 DeepTutor。' : ''}`;
+  return `
+    <div class="sec-head" id="hub"><h2>${icon('brain')} DeepTutor 学习中枢</h2></div>
+    <div class="card settings-card hub-card">
+      <h3>让 DeepTutor 当骨架，讲回去当输入</h3>
+      <p>把全部专题（知识清单、课程资料、讲回去报告、错题、学习记忆、偏好）一键同步进本机 DeepTutor 的原生存储：<b>知识库</b>（可检索 / 可引用）、<b>三层记忆</b>（L1 证据 → L2 事实 → L3 偏好）和<b>笔记本</b>（错题本、课堂笔记）。写题和讲评时，讲回去还会从 DeepTutor 拉取知识库命中、跨项目记忆与长期画像一起用。</p>
+      <div class="settings-grid">
+        <div class="field" style="grid-column:1/-1">
+          <label for="st-hub">DeepTutor 地址</label>
+          <input class="input" id="st-hub" placeholder="http://127.0.0.1:8001" value="${esc(url)}" autocomplete="off">
+        </div>
+      </div>
+      <div class="hub-status" data-hub-status>${status}</div>
+      <label class="hub-auto"><input type="checkbox" id="chk-hub-auto" ${autoOn ? 'checked' : ''}> <span>自动同步 <b>（推荐）</b>：每节课、每次新增报告 / 测验 / 错题 / 记忆后，自动推送变化到 DeepTutor</span></label>
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn" id="btn-hub-save" type="button">保存地址</button>
+        <button class="btn" id="btn-hub-check" type="button">检测连接</button>
+        <button class="btn primary" id="btn-hub-sync" type="button">${icon('upload')} 同步全部专题到 DeepTutor</button>
+      </div>
+      <div class="muted" style="font-size:12.5px;margin-top:12px;line-height:1.7">${esc(syncLine)}</div>
+    </div>`;
+}
+
 function settingsHTML() {
   const env = getEnv();
   const s = state.settings;
@@ -322,6 +363,7 @@ export async function render(page, params = {}) {
     ${memoryPanelHTML()}
 
     ${settingsHTML()}
+    ${hubHTML()}
 
     <div class="sec-head"><h2>${icon('shield')} 数据与隐私</h2></div>
     <div class="card settings-card">
@@ -373,6 +415,56 @@ export async function render(page, params = {}) {
     if (!state.cards.length) { toast('还没有卡片可导出', 'err'); return; }
     download(`讲回去_Anki卡片_${dayKey()}.txt`, exportAnki(), 'text/tab-separated-values;charset=utf-8');
     toast(`已导出 ${state.cards.length} 张卡片，可直接导入 Anki`);
+  });
+
+  // DeepTutor 学习中枢
+  const hubStatusEl = page.querySelector('[data-hub-status]');
+  const setHubStatus = (html) => { if (hubStatusEl) hubStatusEl.innerHTML = html; };
+  const hubUrlInput = () => (page.querySelector('#st-hub')?.value || '').trim().replace(/\/+$/, '') || HUB_DEFAULT;
+  page.querySelector('#btn-hub-save')?.addEventListener('click', () => {
+    setSetting('hubUrl', hubUrlInput());
+    toast('DeepTutor 地址已保存');
+  });
+  page.querySelector('#chk-hub-auto')?.addEventListener('change', (e) => {
+    setSetting('hubAuto', !!e.currentTarget.checked);
+    toast(e.currentTarget.checked ? '已开启自动同步：学习记录有变化时会自动推送到 DeepTutor' : '已关闭自动同步，仍可随时手动点「同步全部专题」');
+    ctx.rerender();
+  });
+  page.querySelector('#btn-hub-check')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    setHubStatus('<span class="hub-dot"></span>正在检测…');
+    try {
+      setSetting('hubUrl', hubUrlInput());
+      const h = await hubHealth(hubUrlInput());
+      setHubStatus(`<span class="hub-dot ok"></span>已连接 DeepTutor <b>v${esc(h.version || '?')}</b> · 已入库 ${h.units || 0} 个专题 / ${h.classes || 0} 个课堂`);
+      saveNow();
+    } catch (err) {
+      setHubStatus(`<span class="hub-dot bad"></span>连接失败：${esc(err.message || '请确认 DeepTutor 后端在运行')}`);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  page.querySelector('#btn-hub-sync')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const label = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = '同步中…';
+    try {
+      cancelAutoSync();
+      setSetting('hubUrl', hubUrlInput());
+      const data = await pushToDeepTutor({ url: hubUrlInput() });
+      const list = data.units || [];
+      const okCount = list.filter((u) => u.ok).length;
+      const indexed = list.filter((u) => u.kb?.status === 'indexed').length;
+      const rawOnly = list.filter((u) => u.kb?.status === 'raw_only').length;
+      toast(`已同步 ${okCount}/${list.length} 个专题到 DeepTutor · 知识库已索引 ${indexed} 个${rawOnly ? ` · 仅存原文 ${rawOnly} 个` : ''}`, 'ok', 5000);
+      ctx.rerender();
+    } catch (err) {
+      toast(`同步失败：${err.message || '请确认 DeepTutor 后端（8001 端口）在运行'}`, 'err', 6000);
+      btn.disabled = false;
+      btn.innerHTML = label;
+    }
   });
   page.querySelector('[data-save-pref]')?.addEventListener('click', () => {
     setProfileNote(page.querySelector('#pref-note')?.value || '');

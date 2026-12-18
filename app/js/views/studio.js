@@ -6,6 +6,7 @@ import {
 import { askFeedback, aiReady, aiStatusText, ocrHandwriting } from '../ai.js';
 import { transcribeBlob, ASR_MODELS, DEFAULT_ASR_MODEL } from '../asr.js';
 import { StudioRecorder } from '../recorder.js';
+import { mergedContext } from '../hub.js';
 import {
   icon, esc, toast, modal, confirmDialog, clamp, snip, fmtClock, fmtDur, fmtDate, uid,
   PERSONAS, INTENSITIES, SUBJECTS, DEMO_TRANSCRIPT, DEMO_FEEDBACK, speak, fixVideoDuration,
@@ -830,11 +831,18 @@ export async function render(page, params) {
       const studyNotes = [...(S.unit?.keypoints || []), S.notes].filter((x) => String(x || '').trim()).join('\n');
       const uidNow = S.unitId || S.unit?.id || null;
       const recallQuery = [S.topic, S.goal, ...(S.unit?.keypoints || [])].join(' ');
+      // 本地资料 + DeepTutor 学习中枢上下文合并后交给 AI 学生讲评
+      const ctxData = await mergedContext(S.unit, recallQuery, {
+        localKb: S.unit ? kbSearch(S.unit, recallQuery, 3).map((h) => h.chunk) : [],
+        localMemory: memoryPrompt(uidNow, recallQuery),
+        localProfile: profilePrompt(uidNow),
+        k: 3,
+      });
       const fb = await askFeedback({
         topic: S.topic || '自由讲解', subject: S.subject, goal: S.goal, notes: studyNotes,
-        memory: memoryPrompt(uidNow, recallQuery),
-        profile: profilePrompt(uidNow),
-        kb: S.unit ? kbSearch(S.unit, recallQuery, 3).map((h) => h.chunk) : [],
+        memory: ctxData.memory,
+        profile: ctxData.profile,
+        kb: ctxData.kb,
         persona: S.persona, intensity: S.intensity, durationSec: S.durationSec, transcript: text,
       });
       const unitId = ensureUnit();
