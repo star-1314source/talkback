@@ -348,9 +348,14 @@ export async function render(page, params) {
       if (!wrap) return;
       if (blob) {
         videoUrl = URL.createObjectURL(blob);
-        wrap.innerHTML = `<div class="video-mini"><video id="rep-video" controls playsinline src="${videoUrl}"></video></div>
-          <div class="muted" style="font-size:12.5px;margin-top:8px">${rep.audioOnly ? '纯录音（未检测到摄像头）' : '这是你刚才讲的那一段，只保存在这台电脑的浏览器里。'}</div>`;
-        fixVideoDuration(wrap.querySelector('#rep-video'));
+        if (rep.audioOnly) {
+          wrap.innerHTML = `<div class="video-mini audio-mini"><audio id="rep-audio" controls playsinline src="${videoUrl}"></audio></div>
+            <div class="muted" style="font-size:12.5px;margin-top:8px">${rep.imported ? '导入的录音讲解' : '纯录音（未检测到摄像头）'}，只保存在这台电脑的浏览器里。</div>`;
+        } else {
+          wrap.innerHTML = `<div class="video-mini"><video id="rep-video" controls playsinline src="${videoUrl}"></video></div>
+            <div class="muted" style="font-size:12.5px;margin-top:8px">${rep.imported ? '导入的讲解视频' : '这是你刚才讲的那一段'}，只保存在这台电脑的浏览器里。</div>`;
+          fixVideoDuration(wrap.querySelector('#rep-video'));
+        }
       } else {
         wrap.innerHTML = `<div class="video-missing">${icon('info')}<span>录像文件不在这台设备上（可能是换了浏览器、清了缓存或导入了备份）。报告和卡片不受影响。</span></div>`;
       }

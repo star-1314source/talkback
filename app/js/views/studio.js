@@ -1,12 +1,14 @@
-// 录制棚 · 讲回去：摄像头录制 + 实时转写 + 交给 AI 学生
+// 录制棚 · 讲回去：摄像头录制 + 实时转写 + 导入已录好的视频/录音 + 手写笔记识别 + 交给 AI 学生
 import {
   state, currentUnit, getUnit, createUnit, saveReport, putVideo, addSeconds, log, setCurrentUnit,
+  updateUnit, setSetting,
 } from '../store.js';
-import { askFeedback, aiReady, aiStatusText } from '../ai.js';
+import { askFeedback, aiReady, aiStatusText, ocrHandwriting } from '../ai.js';
+import { transcribeBlob, ASR_MODELS, DEFAULT_ASR_MODEL } from '../asr.js';
 import { StudioRecorder } from '../recorder.js';
 import {
-  icon, esc, toast, modal, fmtClock, fmtDur, fmtDate, uid, PERSONAS, INTENSITIES, SUBJECTS,
-  DEMO_TRANSCRIPT, DEMO_FEEDBACK, speak, fixVideoDuration,
+  icon, esc, toast, modal, confirmDialog, clamp, snip, fmtClock, fmtDur, fmtDate, uid,
+  PERSONAS, INTENSITIES, SUBJECTS, DEMO_TRANSCRIPT, DEMO_FEEDBACK, speak, fixVideoDuration,
 } from '../util.js';
 import { ctx } from '../ctx.js';
 
@@ -17,21 +19,28 @@ const S = {
   topic: '', subject: '', goal: '', notes: '',
   persona: 'peer', intensity: 'medium',
   transcript: '', interim: '', speechFinal: '',
-  blob: null, durationSec: 0, audioOnly: false, previewUrl: '',
+  blob: null, durationSec: 0, audioOnly: false, previewUrl: '', importName: '',
+  transcribing: false, notesTimer: null, cueTimer: null,
   speechState: 'idle', speechText: '等待开始',
   camError: '', typedMode: false, checked: new Set(),
   analyzeTimer: null, analyzeMask: null, elapsed: 0,
 };
 let unmounted = false;
 let keyHandler = null;
+let asrSeq = 0;
+
+const IMPORT_ACCEPT = 'video/*,audio/*,.mp4,.m4v,.mov,.webm,.mkv,.avi,.mp3,.m4a,.wav,.aac,.ogg,.flac';
 
 function resetState() {
   if (S.previewUrl) { URL.revokeObjectURL(S.previewUrl); }
   if (S.analyzeTimer) { clearInterval(S.analyzeTimer); S.analyzeMask?.remove(); }
+  if (S.notesTimer) { clearTimeout(S.notesTimer); S.notesTimer = null; }
+  if (S.cueTimer) { clearTimeout(S.cueTimer); S.cueTimer = null; }
   Object.assign(S, {
     rec: null, phase: 'setup', unitId: null, unit: null, topic: '', subject: '', goal: '', notes: '',
     persona: state.settings.persona || 'peer', intensity: state.settings.intensity || 'medium',
-    transcript: '', interim: '', speechFinal: '', blob: null, durationSec: 0, audioOnly: false, previewUrl: '',
+    transcript: '', interim: '', speechFinal: '', blob: null, durationSec: 0, audioOnly: false, previewUrl: '', importName: '',
+    transcribing: false, notesTimer: null, cueTimer: null,
     speechState: 'idle', speechText: '等待开始', camError: '', typedMode: false, checked: new Set(),
     analyzeTimer: null, analyzeMask: null, elapsed: 0,
   });
@@ -49,8 +58,30 @@ function counters(text, dur) {
   return { chars, rate, warn };
 }
 
+/** 把图片压到不超过 maxSide 的 JPEG dataURL（给手写识别用） */
+async function imageToDataUrl(file, maxSide = 1600) {
+  let bmp;
+  try {
+    bmp = await createImageBitmap(file);
+  } catch {
+    throw new Error('浏览器打不开这张图片（HEIC 等格式请先转成 JPG / PNG）');
+  }
+  const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+  const w = Math.max(1, Math.round(bmp.width * scale));
+  const h = Math.max(1, Math.round(bmp.height * scale));
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  const cx = cv.getContext('2d');
+  cx.fillStyle = '#ffffff';
+  cx.fillRect(0, 0, w, h);
+  cx.drawImage(bmp, 0, 0, w, h);
+  try { bmp.close(); } catch { /* ignore */ }
+  return cv.toDataURL('image/jpeg', 0.86);
+}
+
 export async function render(page, params) {
   unmounted = false;
+  asrSeq++;
   resetState();
   const unit = params.unit ? getUnit(params.unit) : currentUnit();
   if (unit) {
@@ -58,7 +89,28 @@ export async function render(page, params) {
     setCurrentUnit(unit.id);
   }
   const lastReport = unit && unit.reportIds.length ? state.reports.find((r) => r.id === unit.reportIds[0]) : null;
-  const notesLines = S.notes.split('\n').map((s) => s.trim().replace(/^\d+[.、)]\s*/, '')).filter(Boolean);
+  const asrModel = ASR_MODELS[state.settings.asrModel] ? state.settings.asrModel : DEFAULT_ASR_MODEL;
+
+  /** 开讲前的提示卡内容（笔记变化后可以原地重绘） */
+  const cueCardInner = () => {
+    const notesLines = S.notes.split('\n').map((s) => s.trim().replace(/^\d+[.、)]\s*/, '')).filter(Boolean);
+    return `
+      <div class="cue-head">
+        <h3>${icon('lightbulb')} 开讲前看一眼</h3>
+        <span class="muted" style="font-size:12px">${S.topic ? esc(S.topic) : '自由讲解'}</span>
+      </div>
+      ${S.goal ? `<div class="cue" style="margin-bottom:10px">${icon('target')}<span><b style="color:var(--ink)">本讲目标：</b>${esc(S.goal)}</span></div>` : ''}
+      ${notesLines.length ? `
+        <div class="cue-list" id="cue-list">
+          ${notesLines.map((l, i) => `<label class="cue ${S.checked.has(i) ? 'checked' : ''}" data-cue="${i}"><input type="checkbox" ${S.checked.has(i) ? 'checked' : ''}><span>${esc(snip(l, 130))}</span></label>`).join('')}
+        </div>
+        <div class="muted" style="font-size:12px;margin-top:8px">每讲清楚一条就勾掉一条；这些是你上课时记的要点。</div>` : `
+        <ul class="cue-tips">
+          <li>开头先说一句：“今天我要讲清楚三件事——……”</li>
+          <li>每讲一个概念，就举一个自己的例子，别念定义。</li>
+          <li>卡住了别停，说出“这里我还没想明白”，这也是有效信息。</li>
+        </ul>`}`;
+  };
 
   page.innerHTML = `
     <div class="page-head">
@@ -93,23 +145,7 @@ export async function render(page, params) {
           </div>
         </div>
 
-        <div class="card cue-card">
-          <div class="cue-head">
-            <h3>${icon('lightbulb')} 开讲前看一眼</h3>
-            <span class="muted" style="font-size:12px">${S.topic ? esc(S.topic) : '自由讲解'}</span>
-          </div>
-          ${S.goal ? `<div class="cue" style="margin-bottom:10px">${icon('target')}<span><b style="color:var(--ink)">本讲目标：</b>${esc(S.goal)}</span></div>` : ''}
-          ${notesLines.length ? `
-            <div class="cue-list" id="cue-list">
-              ${notesLines.map((l, i) => `<label class="cue" data-cue="${i}"><input type="checkbox" ${S.checked.has(i) ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}
-            </div>
-            <div class="muted" style="font-size:12px;margin-top:8px">每讲清楚一条就勾掉一条；这些是你上课时记的要点。</div>` : `
-            <ul class="cue-tips">
-              <li>开头先说一句：“今天我要讲清楚三件事——……”</li>
-              <li>每讲一个概念，就举一个自己的例子，别念定义。</li>
-              <li>卡住了别停，说出“这里我还没想明白”，这也是有效信息。</li>
-            </ul>`}
-        </div>
+        <div class="card cue-card">${cueCardInner()}</div>
       </div>
 
       <div class="side-col">
@@ -136,12 +172,23 @@ export async function render(page, params) {
           </div>
           <div class="tr-box" id="live" data-ph="开始讲话后，文字会出现在这里……（停止后可以手动修改）"></div>
           <textarea class="textarea tr-edit hidden" id="tr-edit" placeholder="在这里输入或粘贴你要讲的内容……"></textarea>
+          <div class="tr-progress hidden" id="tr-progress">
+            <div class="tp-bar" id="tp-bar"><i id="tp-fill"></i></div>
+            <span id="tp-text"></span>
+          </div>
           <div class="tr-foot">
             <span id="tr-count">0 字</span>
             <span id="tr-rate"></span>
             <span id="tr-warn" class="warn"></span>
           </div>
           <div class="sr-status" id="sr-status"><span class="dot"></span><span id="sr-text">等待开始</span></div>
+          <div class="tr-tools" id="tr-tools">
+            <label for="asr-model">语音转写模型</label>
+            <select id="asr-model">
+              ${Object.entries(ASR_MODELS).map(([k, v]) => `<option value="${k}" ${k === asrModel ? 'selected' : ''} title="${esc(v.desc)}">${esc(v.label)} · ${esc(v.size)}${k === 'small' ? '（推荐）' : ''}</option>`).join('')}
+            </select>
+            <button type="button" class="link-btn hidden" id="btn-retranscribe">重新转写</button>
+          </div>
         </div>
 
         <div class="card side-card hidden" id="go-card">
@@ -157,17 +204,33 @@ export async function render(page, params) {
           <p class="side-note" id="go-note">只会把讲稿文字发给 AI 学生；视频只留在本机浏览器里。</p>
         </div>
 
+        <div class="card side-card" id="notes-card">
+          <div class="transcript-head">
+            <h3>${icon('bookOpen')} 上课笔记</h3>
+            <button class="btn ghost sm" id="btn-ocr" type="button" title="把纸上的手写笔记拍下来，自动转成文字">${icon('camera')} 拍图识别</button>
+          </div>
+          <textarea class="textarea notes-edit" id="notes-edit" placeholder="上课时记的要点，会作为背景知识一起给 AI 学生；也可以点右上角「拍图识别」，把纸上的手写笔记拍下来自动转成文字。">${esc(S.notes)}</textarea>
+          <div class="ocr-status hidden" id="ocr-status"><span class="mini-spin"></span><span id="ocr-text"></span></div>
+          <input type="file" id="file-note" accept="image/*" multiple hidden>
+        </div>
+
         <div class="card side-card" id="free-card">
           <div class="side-row" style="margin-bottom:10px"><span>${icon('bookOpen')} 讲解主题</span><span class="tag" id="free-sub">${esc(S.subject || '自由')}</span></div>
           <input class="input" id="in-topic" maxlength="60" placeholder="例如：热力学第二定律" value="${esc(S.topic)}" autocomplete="off">
-          <button type="button" class="link-btn" id="btn-typed" style="margin-top:10px">不想开摄像头？直接写 / 粘贴讲稿 →</button>
+          <div class="free-links">
+            <button type="button" class="link-btn" id="btn-import-link">${icon('upload')} 导入已录好的讲解视频 / 录音 →</button>
+            <button type="button" class="link-btn" id="btn-typed">不想开摄像头？直接写 / 粘贴讲稿 →</button>
+          </div>
         </div>
       </div>
-    </div>`;
+    </div>
+
+    <input type="file" id="file-media" accept="${IMPORT_ACCEPT}" hidden>`;
 
   // ---------- 元素引用 ----------
   const $ = (id) => document.getElementById(id);
   const cam = $('cam'), stage = $('stage'), place = $('place'), live = $('live'), trEdit = $('tr-edit');
+  const notesEdit = $('notes-edit');
 
   // ---------- 占位层 ----------
   function setPlace(html) {
@@ -187,9 +250,11 @@ export async function render(page, params) {
       <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
         <button class="btn sm" id="btn-retry" type="button">${icon('redo')} 重试</button>
         <button class="btn sm ghost" id="btn-typed2" type="button">${icon('fileText')} 直接用文字讲稿</button>
+        <button class="btn sm ghost" id="btn-import-place" type="button">${icon('upload')} 导入视频 / 录音</button>
       </div>`);
     $('btn-retry')?.addEventListener('click', initCamera);
     $('btn-typed2')?.addEventListener('click', enterTypedMode);
+    $('btn-import-place')?.addEventListener('click', pickMedia);
   }
 
   function showReviewPlace() {
@@ -200,8 +265,10 @@ export async function render(page, params) {
       <span>没有录像，也没有关系：右侧把讲稿写好，同样可以让 AI 学生听、追问、纠错。</span>
       <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
         <button class="btn sm" id="btn-recam" type="button">${icon('camera')} 打开摄像头录一段</button>
+        <button class="btn sm ghost" id="btn-import-place2" type="button">${icon('upload')} 导入视频 / 录音</button>
       </div>`);
     $('btn-recam')?.addEventListener('click', () => { S.typedMode = false; S.blob = null; S.phase = 'setup'; syncUI(); initCamera(); });
+    $('btn-import-place2')?.addEventListener('click', pickMedia);
   }
 
   // ---------- 计数与 UI 同步 ----------
@@ -213,6 +280,13 @@ export async function render(page, params) {
     $('tr-rate').textContent = c.rate ? `约 ${c.rate} 字/分` : '';
     const w = $('tr-warn');
     w.textContent = c.warn; w.className = c.warn ? 'warn' : '';
+  }
+
+  function updateGoMeta() {
+    const el = $('go-meta');
+    if (!el) return;
+    const c = counters(S.transcript, S.durationSec);
+    el.textContent = `${fmtDur(S.durationSec)} · ${c.chars} 字`;
   }
 
   function paintLive() {
@@ -232,6 +306,36 @@ export async function render(page, params) {
     $('sr-text').textContent = text;
   }
 
+  function setAsrProgress(pct, text, indeterminate = false) {
+    const box = $('tr-progress');
+    if (!box) return;
+    if (pct == null) {
+      box.classList.add('hidden');
+      $('tp-bar')?.classList.remove('indeterminate');
+      return;
+    }
+    box.classList.remove('hidden');
+    $('tp-bar').classList.toggle('indeterminate', !!indeterminate);
+    if (!indeterminate) $('tp-fill').style.width = `${clamp(pct, 0, 100)}%`;
+    $('tp-text').textContent = text || '';
+  }
+
+  function paintCues() {
+    const card = document.querySelector('.cue-card');
+    if (card) card.innerHTML = cueCardInner();
+  }
+
+  function persistNotes(now = false) {
+    if (S.notesTimer) { clearTimeout(S.notesTimer); S.notesTimer = null; }
+    const write = () => {
+      if (!S.unitId) return;
+      const u = updateUnit(S.unitId, { notes: S.notes });
+      if (u) S.unit = u;
+    };
+    if (now) write();
+    else S.notesTimer = setTimeout(() => { S.notesTimer = null; write(); }, 400);
+  }
+
   function syncUI() {
     if (!stage) return;
     const p = S.phase;
@@ -249,7 +353,7 @@ export async function render(page, params) {
     pause.innerHTML = icon(p === 'paused' ? 'play' : 'pause');
     pause.title = p === 'paused' ? '继续' : '暂停';
     restart.disabled = !(p === 'recording' || p === 'paused' || p === 'review');
-    $('ctl').classList.toggle('hidden', p === 'review');
+    $('ctl').classList.toggle('hidden', p === 'review' || p === 'setup');
 
     $('badge-text').textContent = p === 'paused' ? '已暂停' : 'REC · 录制中';
     $('timer').textContent = fmtClock(p === 'review' ? S.durationSec : S.elapsed);
@@ -262,10 +366,20 @@ export async function render(page, params) {
     $('go-card').classList.toggle('hidden', !editMode);
     $('free-card').classList.toggle('hidden', !!S.unit && editMode);
 
+    // 语音转写工具条（模型选择 / 重新转写）
+    const showTools = p === 'setup' || p === 'ready' || p === 'review';
+    $('tr-tools')?.classList.toggle('hidden', !showTools);
+    const rt = $('btn-retranscribe');
+    if (rt) {
+      const showRt = editMode && !!S.blob && !S.typedMode && !S.transcribing;
+      rt.classList.toggle('hidden', !showRt);
+      rt.disabled = !!S.transcribing;
+    }
+    $('asr-model').disabled = p === 'recording' || p === 'paused' || !!S.transcribing;
+
     if (editMode) {
       if (trEdit.value !== S.transcript) trEdit.value = S.transcript;
-      const c = counters(S.transcript, S.durationSec);
-      $('go-meta').textContent = `${fmtDur(S.durationSec)} · ${c.chars} 字`;
+      updateGoMeta();
     }
 
     // 学生人设只能在开录前改
@@ -273,14 +387,22 @@ export async function render(page, params) {
     document.querySelectorAll('#seg-persona button, #seg-intensity button').forEach((b) => { b.disabled = locked; b.style.opacity = locked ? '.55' : ''; });
     $('side-note').textContent = `${PERSONAS[S.persona].desc}；${INTENSITIES[S.intensity].desc}。`;
 
-    // 摄像头 video 与回放
+    // 摄像头 video 与回放（视频）
     cam.classList.toggle('hidden', p === 'review' || S.audioOnly);
     let take = $('take-video');
-    if (p === 'review' && S.blob && S.previewUrl) {
+    const showVideoTake = p === 'review' && !!S.blob && !!S.previewUrl && !S.audioOnly;
+    if (showVideoTake) {
       if (!take) {
         take = document.createElement('video');
         take.id = 'take-video'; take.className = 'take'; take.controls = true; take.playsInline = true;
         stage.insertBefore(take, place);
+        take.addEventListener('loadedmetadata', () => {
+          const d = take.duration;
+          if (Number.isFinite(d) && d > 0.5 && !S.transcribing && Math.abs(d - S.durationSec) > 1.2) {
+            S.durationSec = Math.round(d);
+            if (S.phase === 'review') { $('timer').textContent = fmtClock(S.durationSec); updateGoMeta(); updateCounters(); }
+          }
+        });
       }
       if (take.src !== S.previewUrl) {
         take.src = S.previewUrl;
@@ -290,10 +412,44 @@ export async function render(page, params) {
     } else if (take) {
       take.classList.add('hidden');
     }
+
+    // 回放（纯录音）
+    let awrap = $('take-audio');
+    const showAudioTake = p === 'review' && !!S.blob && !!S.previewUrl && S.audioOnly;
+    if (showAudioTake) {
+      if (!awrap) {
+        awrap = document.createElement('div');
+        awrap.id = 'take-audio'; awrap.className = 'take-audio';
+        awrap.innerHTML = `<div class="ta-ico">${icon('mic')}</div><div class="ta-name" id="ta-name"></div><div class="ta-sub">纯录音 · 只有声音，转写后一样可以交给 AI 学生</div><audio id="take-audio-el" controls playsinline></audio>`;
+        stage.insertBefore(awrap, place);
+        const ael = $('take-audio-el');
+        ael.addEventListener('loadedmetadata', () => {
+          const d = ael.duration;
+          if (Number.isFinite(d) && d > 0.5 && !S.transcribing && Math.abs(d - S.durationSec) > 1.2) {
+            S.durationSec = Math.round(d);
+            if (S.phase === 'review') { $('timer').textContent = fmtClock(S.durationSec); updateGoMeta(); updateCounters(); }
+          }
+        });
+      }
+      if (awrap.dataset.src !== S.previewUrl) {
+        awrap.dataset.src = S.previewUrl;
+        $('take-audio-el').src = S.previewUrl;
+      }
+      $('ta-name').textContent = S.importName || '我的录音讲解';
+      awrap.classList.remove('hidden');
+    } else if (awrap) {
+      awrap.classList.add('hidden');
+    }
+
     updateCounters();
   }
 
   // ---------- 录制器 ----------
+  function releaseCamera() {
+    if (S.rec) { try { S.rec.destroy(); } catch { /* ignore */ } S.rec = null; }
+    try { cam.srcObject = null; } catch { /* ignore */ }
+  }
+
   function bindRecorder() {
     if (S.rec) { try { S.rec.destroy(); } catch { /* ignore */ } }
     S.rec = new StudioRecorder(cam, {
@@ -324,9 +480,10 @@ export async function render(page, params) {
       <b>正在打开摄像头…</b>
       <span>第一次使用请点「允许」使用摄像头和麦克风。</span>`);
     bindRecorder();
+    const rec = S.rec;
     try {
-      const { audioOnly } = await S.rec.init();
-      if (unmounted || S.rec?.destroyed) return;
+      const { audioOnly } = await rec.init();
+      if (unmounted || rec.destroyed || S.rec !== rec) return;
       S.audioOnly = audioOnly;
       hidePlace();
       S.phase = 'ready';
@@ -343,9 +500,9 @@ export async function render(page, params) {
           <span>没有检测到摄像头，但可以正常录音、转写，AI 学生一样能听你讲。</span>`;
       }
     } catch (e) {
-      if (unmounted) return;
+      if (unmounted || S.rec !== rec) return;
       showCamError(e.message || String(e));
-      setSpeechStatus('warn', '摄像头未打开，可改用文字讲稿');
+      setSpeechStatus('warn', '摄像头未打开，可改用文字讲稿或导入视频');
     }
   }
 
@@ -353,6 +510,8 @@ export async function render(page, params) {
     if (!S.rec || !S.rec.stream) { await initCamera(); if (S.phase !== 'ready') return; }
     try {
       S.speechFinal = ''; S.interim = ''; S.transcript = ''; S.elapsed = 0; S.checked.clear();
+      S.importName = '';
+      setAsrProgress(null);
       paintLive();
       await S.rec.start();
       S.phase = 'recording';
@@ -371,6 +530,7 @@ export async function render(page, params) {
     if (unmounted) return;
     S.durationSec = res.durationSec;
     S.audioOnly = res.audioOnly;
+    S.importName = '';
     let text = res.transcript || '';
     if (interim && !text.endsWith(interim)) {
       text = (text && !/[，。！？；：,.!?;:]$/.test(text) ? text + '，' : text) + interim;
@@ -396,8 +556,10 @@ export async function render(page, params) {
   async function restartRecording() {
     if (S.phase === 'review') {
       // 丢弃当前 Take，重新打开摄像头
+      asrSeq++; S.transcribing = false; setAsrProgress(null);
+      $('btn-analyze').disabled = false;
       if (S.previewUrl) { URL.revokeObjectURL(S.previewUrl); S.previewUrl = ''; }
-      S.blob = null; S.transcript = ''; S.durationSec = 0; S.speechFinal = ''; S.interim = '';
+      S.blob = null; S.transcript = ''; S.durationSec = 0; S.speechFinal = ''; S.interim = ''; S.importName = '';
       trEdit.value = ''; live.innerHTML = '';
       hidePlace();
       await initCamera();
@@ -414,11 +576,12 @@ export async function render(page, params) {
   }
 
   function enterTypedMode() {
+    asrSeq++; S.transcribing = false; setAsrProgress(null);
+    $('btn-analyze').disabled = false;
     S.typedMode = true;
     S.blob = null;
-    if (S.rec) { try { S.rec.destroy(); } catch { /* ignore */ } }
-    S.rec = null;
-    cam.srcObject = null;
+    S.importName = '';
+    releaseCamera();
     S.phase = 'review';
     S.durationSec = 0;
     setSpeechStatus('idle', '文字讲稿模式：写完 / 粘贴后让 AI 听');
@@ -427,13 +590,165 @@ export async function render(page, params) {
     setTimeout(() => trEdit.focus(), 60);
   }
 
+  // ---------- 导入视频 / 录音 ----------
+  function pickMedia() {
+    const inp = $('file-media');
+    if (!inp) return;
+    inp.value = '';
+    inp.click();
+  }
+
+  async function importMediaFile(file) {
+    if (!file) return;
+    if (S.phase === 'recording' || S.phase === 'paused') { toast('先结束当前录制，再导入视频', 'err'); return; }
+    const type = file.type || '';
+    let isVideo = type.startsWith('video/') || /\.(mp4|m4v|mov|webm|mkv|avi|ogv)$/i.test(file.name);
+    if (type.startsWith('audio/')) isVideo = false;
+    if (file.size > 600 * 1024 * 1024) { toast('文件太大了（超过 600 MB），可以剪成一小段再导入', 'err', 5200); return; }
+
+    asrSeq++;
+    releaseCamera();
+    S.typedMode = false;
+    S.blob = file;
+    S.importName = file.name || '导入的讲解';
+    S.audioOnly = !isVideo;
+    S.transcript = ''; S.interim = ''; S.speechFinal = ''; S.elapsed = 0; S.durationSec = 0;
+    if (S.previewUrl) URL.revokeObjectURL(S.previewUrl);
+    S.previewUrl = URL.createObjectURL(file);
+    S.checked.clear();
+    S.phase = 'review';
+    paintLive();
+    trEdit.value = '';
+    fitImportedStage();
+    syncUI();
+    hidePlace();
+    updateGoMeta();
+    await runTranscription(`已导入「${file.name}」，正在自动转写…`);
+  }
+
+  /** 导入的视频尺寸/时长各不相同，给播放器一个合适的外框 */
+  function fitImportedStage() {
+    stage.classList.add('take-mode');
+    place.classList.add('hidden');
+  }
+
+  // ---------- 本地语音转写（Whisper） ----------
+  async function runTranscription(statusNote) {
+    if (!S.blob || S.transcribing) return;
+    const seq = ++asrSeq;
+    S.transcribing = true;
+    $('btn-analyze').disabled = true;
+    setSpeechStatus('on', statusNote || '正在转写…');
+    setAsrProgress(6, statusNote || '正在准备转写…', false);
+    syncUI();
+    try {
+      const modelKey = $('asr-model')?.value || DEFAULT_ASR_MODEL;
+      if (ASR_MODELS[modelKey]) setSetting('asrModel', modelKey);
+      const res = await transcribeBlob(S.blob, {
+        model: modelKey,
+        onProgress: (p) => {
+          if (seq !== asrSeq || unmounted) return;
+          if (p.phase === 'decode') {
+            setAsrProgress(8, p.text || '正在读取音轨…', false);
+            setSpeechStatus('on', '正在读取音轨…');
+          } else if (p.phase === 'model') {
+            setAsrProgress(10 + (p.percent || 0) * 0.28, p.text || '正在准备语音模型…', false);
+            setSpeechStatus('on', '正在准备本地语音模型…');
+          } else if (p.phase === 'asr') {
+            setAsrProgress(42, p.text || '正在听写…', true);
+            setSpeechStatus('on', p.text || '正在听写…');
+          }
+        },
+      });
+      if (seq !== asrSeq || unmounted) return;
+      if (res.duration && res.duration > 0.5) S.durationSec = Math.round(res.duration);
+      S.transcript = res.text || '';
+      trEdit.value = S.transcript;
+      setAsrProgress(null);
+      if (S.transcript) {
+        const c = counters(S.transcript, S.durationSec);
+        setSpeechStatus('idle', `转写完成：${c.chars} 字，建议对照音视频快速校对一遍`);
+        toast(`转写完成，识别出 ${c.chars} 个字`);
+      } else {
+        setSpeechStatus('warn', '没有识别到清晰的语音，请检查音轨或手动补充讲稿');
+        toast('没有识别到语音内容——检查视频里有没有声音，或直接手打讲稿', 'err', 5200);
+      }
+    } catch (e) {
+      if (seq !== asrSeq || unmounted) return;
+      setAsrProgress(null);
+      const msg = e?.message || String(e);
+      setSpeechStatus('warn', `自动转写失败：${msg}`);
+      toast(`自动转写失败：${msg}`, 'err', 6500);
+    } finally {
+      if (seq === asrSeq && !unmounted) {
+        S.transcribing = false;
+        $('btn-analyze').disabled = false;
+        syncUI();
+      }
+    }
+  }
+
+  async function retranscribeAsk() {
+    if (!S.blob || S.transcribing) return;
+    const hasText = !!S.transcript.trim();
+    if (hasText) {
+      const ok = await confirmDialog({
+        title: '重新转写？',
+        message: '会用语音模型重新听一遍这段讲解，并<b>覆盖当前讲稿</b>。你已经手动改过的内容会丢失。',
+        okText: '重新转写',
+      });
+      if (!ok) return;
+    }
+    runTranscription('正在用语音模型重新转写…');
+  }
+
+  // ---------- 手写笔记识别（多模态模型） ----------
+  let ocrBusy = false;
+  async function runOcrFiles(fileList) {
+    const files = Array.from(fileList || []).filter(Boolean);
+    if (!files.length || ocrBusy) return;
+    if (!aiReady()) {
+      toast('手写笔记识别和 AI 学生共用模型通道，请先配置 API Key', 'err', 5200);
+      return;
+    }
+    ocrBusy = true;
+    const status = $('ocr-status'), txt = $('ocr-text');
+    status?.classList.remove('hidden');
+    let ok = 0;
+    try {
+      for (let i = 0; i < files.length; i++) {
+        if (txt) txt.textContent = files.length > 1 ? `正在识别手写笔记：第 ${i + 1}/${files.length} 张…` : '正在识别手写笔记…';
+        try {
+          const dataUrl = await imageToDataUrl(files[i], 1600);
+          const hint = S.topic ? `主题：${S.topic}${S.subject ? `，学科：${S.subject}` : ''}。` : '';
+          const text = (await ocrHandwriting(dataUrl, { hint })).trim();
+          if (text) {
+            ok++;
+            const cur = S.notes.trim();
+            S.notes = cur ? `${cur}\n${text}` : text;
+            if (notesEdit) notesEdit.value = S.notes;
+            persistNotes(true);
+            paintCues();
+          }
+        } catch (e) {
+          toast(`第 ${i + 1} 张识别失败：${e.message || e}`, 'err', 4800);
+        }
+      }
+    } finally {
+      ocrBusy = false;
+      status?.classList.add('hidden');
+    }
+    if (ok) toast(`识别完成：${ok} 张图片已追加到上课笔记，可以对照图片改一改错字`);
+  }
+
   // ---------- 交给 AI ----------
   function ensureUnit() {
     if (S.unitId) return S.unitId;
     const topic = (S.topic || '').trim() || '自由讲解';
     try {
       const u = createUnit({ subject: S.subject || '其他', title: topic, goal: S.goal || '' });
-      S.unit = u; S.unitId = u.id; S.topic = u.title; S.subject = u.subject;
+      if (S.notes.trim()) updateUnit(u.id, { notes: S.notes });
+      S.unit = getUnit(u.id) || u; S.unitId = u.id; S.topic = u.title; S.subject = u.subject;
       return u.id;
     } catch { return null; }
   }
@@ -469,6 +784,7 @@ export async function render(page, params) {
 
   async function analyze() {
     if (S.phase === 'analyzing') return;
+    if (S.transcribing) { toast('还在转写中，等转写完成再让 AI 学生听', 'err', 3600); return; }
     const text = S.transcript.trim();
     if (charsOf(text) < 20) {
       toast('讲稿太短了——至少讲两三句，让 AI 学生有东西可听', 'err');
@@ -509,6 +825,7 @@ export async function render(page, params) {
         persona: S.persona, intensity: S.intensity, durationSec: S.durationSec, transcript: text,
       });
       const unitId = ensureUnit();
+      if (unitId && S.notes.trim()) updateUnit(unitId, { notes: S.notes });
       const id = uid('r');
       let videoKey = null;
       if (S.blob) {
@@ -520,7 +837,7 @@ export async function render(page, params) {
         id, unitId, title: S.topic || '自由讲解', subject: S.subject, goal: S.goal, notes: S.notes,
         createdAt: Date.now(), durationSec: S.durationSec, chars: c.chars, transcript: text,
         persona: S.persona, intensity: S.intensity, videoKey, audioOnly: S.audioOnly,
-        feedback: fb, score: fb.overall, answers: {},
+        imported: !!S.importName, feedback: fb, score: fb.overall, answers: {},
       };
       saveReport(report);
       addSeconds(S.durationSec);
@@ -558,7 +875,7 @@ export async function render(page, params) {
   document.querySelectorAll('#seg-persona button').forEach((b) => b.addEventListener('click', () => {
     if (b.disabled) return;
     S.persona = b.dataset.persona;
-    state.settings.persona = S.persona; 
+    state.settings.persona = S.persona;
     document.querySelectorAll('#seg-persona button').forEach((x) => x.classList.toggle('on', x === b));
     syncUI();
   }));
@@ -573,8 +890,48 @@ export async function render(page, params) {
   trEdit.addEventListener('input', () => {
     S.transcript = trEdit.value;
     updateCounters();
-    const c = counters(S.transcript, S.durationSec);
-    $('go-meta').textContent = `${fmtDur(S.durationSec)} · ${c.chars} 字`;
+    updateGoMeta();
+  });
+
+  notesEdit.addEventListener('input', () => {
+    S.notes = notesEdit.value;
+    persistNotes();
+    if (S.cueTimer) clearTimeout(S.cueTimer);
+    S.cueTimer = setTimeout(() => { S.cueTimer = null; paintCues(); }, 260);
+  });
+  notesEdit.addEventListener('blur', () => persistNotes(true));
+
+  // 提示要点勾选（事件委托，笔记变化重绘提示卡后依然有效）
+  document.querySelector('.cue-card')?.addEventListener('change', (e) => {
+    const cb = e.target.closest('input[type="checkbox"]');
+    if (!cb) return;
+    const i = Number(cb.closest('[data-cue]').dataset.cue);
+    if (cb.checked) S.checked.add(i); else S.checked.delete(i);
+    cb.closest('.cue').classList.toggle('checked', cb.checked);
+  });
+
+  // 导入视频 / 录音
+  $('file-media').addEventListener('change', (e) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (f) importMediaFile(f);
+  });
+  $('btn-import-link')?.addEventListener('click', pickMedia);
+  $('btn-retranscribe')?.addEventListener('click', retranscribeAsk);
+  $('asr-model').addEventListener('change', (e) => {
+    if (ASR_MODELS[e.target.value]) setSetting('asrModel', e.target.value);
+    toast(`转写模型已切换为「${ASR_MODELS[e.target.value].label}」`);
+  });
+
+  // 手写笔记识别
+  $('btn-ocr')?.addEventListener('click', () => {
+    const inp = $('file-note');
+    if (inp) { inp.value = ''; inp.click(); }
+  });
+  $('file-note')?.addEventListener('change', (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (files.length) runOcrFiles(files);
   });
 
   $('btn-analyze').addEventListener('click', analyze);
@@ -591,15 +948,6 @@ export async function render(page, params) {
   $('btn-typed').addEventListener('click', enterTypedMode);
   $('in-topic').addEventListener('input', (e) => { S.topic = e.target.value; });
 
-  // 提示要点勾选
-  document.querySelectorAll('#cue-list input[type="checkbox"]').forEach((cb) => {
-    cb.addEventListener('change', () => {
-      const i = Number(cb.closest('[data-cue]').dataset.cue);
-      if (cb.checked) S.checked.add(i); else S.checked.delete(i);
-      cb.closest('.cue').classList.toggle('checked', cb.checked);
-    });
-  });
-
   // 快捷键：仅复习页用，这里不抢键
   keyHandler = null;
 
@@ -609,12 +957,14 @@ export async function render(page, params) {
     setPlace(`
       <div class="ph-ico">${icon('camera')}</div>
       <b>准备好了吗？</b>
-      <span>点下面的红色按钮开始讲；也可以在右侧先写下主题。</span>
+      <span>点红色按钮开始讲，也可以导入已经录好的讲解视频。</span>
       <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
         <button class="btn sm" id="btn-start-cam" type="button">${icon('camera')} 打开摄像头</button>
+        <button class="btn sm ghost" id="btn-import-place0" type="button">${icon('upload')} 导入视频 / 录音</button>
         <button class="btn sm ghost" id="btn-typed3" type="button">${icon('fileText')} 用文字讲稿</button>
       </div>`);
     $('btn-start-cam')?.addEventListener('click', initCamera);
+    $('btn-import-place0')?.addEventListener('click', pickMedia);
     $('btn-typed3')?.addEventListener('click', () => {
       const t = $('in-topic').value.trim();
       if (t) { S.topic = t; try { const u = createUnit({ subject: '其他', title: t }); S.unit = u; S.unitId = u.id; S.subject = u.subject; $('free-sub').textContent = u.subject; } catch { /* ignore */ } }
@@ -628,8 +978,11 @@ export async function render(page, params) {
 
 export function unmount() {
   unmounted = true;
+  asrSeq++;
   if (S.analyzeTimer) { clearInterval(S.analyzeTimer); S.analyzeTimer = null; }
   if (S.analyzeMask) { S.analyzeMask.remove(); S.analyzeMask = null; }
+  if (S.notesTimer) { clearTimeout(S.notesTimer); S.notesTimer = null; }
+  if (S.cueTimer) { clearTimeout(S.cueTimer); S.cueTimer = null; }
   if (S.rec) { try { S.rec.destroy(); } catch { /* ignore */ } S.rec = null; }
   if (S.previewUrl) { URL.revokeObjectURL(S.previewUrl); S.previewUrl = ''; }
   if (keyHandler) { document.removeEventListener('keydown', keyHandler); keyHandler = null; }

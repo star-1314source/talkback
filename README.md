@@ -7,6 +7,7 @@
 ![零依赖](https://img.shields.io/badge/前端-原生%20ES%20Modules-f2eee4?labelColor=1b2130)
 ![后端](https://img.shields.io/badge/后端-Python%20标准库-1c7257?labelColor=1b2130)
 ![数据](https://img.shields.io/badge/数据-只存在本机-1c7257?labelColor=1b2130)
+![语音转写](https://img.shields.io/badge/语音转写-本地 Whisper-1c7257?labelColor=1b2130)
 
 ![录制棚](docs/screenshots/studio.jpg)
 
@@ -24,7 +25,7 @@ OpenMAIC       出题判分       录视频讲给 AI 学生     间隔重复
 
 - **上课**：在「今天」建一个专题，一键打开 [OpenMAIC](https://github.com/THU-MAIC/OpenMAIC) 生成一堂课先过一遍，顺手记 2~3 条要点。
 - **写题**：AI 围绕专题出选择 + 简答，简答题对照得分要点判分；**做错的题自动进错题本，并变成复习卡片**。
-- **讲回去**（核心）：打开摄像头，把刚学的东西讲给 AI 听。AI 以「学生」的身份写反馈报告——我听懂了什么、在哪里跟丢了、哪句话说错了该怎么说、我还想追问什么。你可以当场回答追问，AI 判你过没过。
+- **讲回去**（核心）：打开摄像头，把刚学的东西讲给 AI 听；**已经录好的讲解视频 / 录音也能直接导入**，本地 Whisper 自动转成讲稿，手写的纸质笔记拍张照也能识别成文字。AI 以「学生」的身份写反馈报告——我听懂了什么、在哪里跟丢了、哪句话说错了该怎么说、我还想追问什么。你可以当场回答追问，AI 判你过没过。
 - **复习**：错题和追问都进了间隔重复队列，按「忘了 / 模糊 / 记得 / 秒答」评分，快到遗忘点时再回来找你。
 
 > 灵感来源：用 OpenMAIC 解决「先听人讲」，用 DeepTutor 的思路解决「诊断 → 练习 → 掌握 → 复习」，而中间缺的那一环——**你自己讲出来**——就是 TalkBack 要补上的位置。
@@ -40,6 +41,8 @@ OpenMAIC       出题判分       录视频讲给 AI 学生     间隔重复
 | ![追问](docs/screenshots/report-question.jpg) | ![写题](docs/screenshots/practice.jpg) |
 | **复习卡片** | **学习档案** |
 | ![复习](docs/screenshots/review-back.jpg) | ![档案](docs/screenshots/archive.jpg) |
+| **导入已录好的讲解 · 自动转写 + 手写笔记识别** | |
+| ![导入讲解](docs/screenshots/import.jpg) | |
 
 ---
 
@@ -79,8 +82,11 @@ python server.py --open     # 或者 Windows 双击 start.bat，macOS/Linux 运�
 
 ## 它会怎么「听」你讲
 
-1. **录制**：摄像头 + 麦克风录制（暂停 / 续录 / 重录随意），没有摄像头自动降级为纯录音；不想录也可以直接写 / 粘贴讲稿。
-2. **转写**：浏览器自带语音识别 `zh-CN` 实时出字，停止后可以逐字校对。不支持或断网时，手动补全即可。
+1. **录制，或者导入**：摄像头 + 麦克风录制（暂停 / 续录 / 重录随意），没有摄像头自动降级为纯录音；**也可以导入手机、电脑上已经录好的讲解视频或录音**（mp4 / mov / webm / mp3 / m4a / wav…）；不想录还可以直接写 / 粘贴讲稿。
+2. **转写**：
+   - 现场录制时，浏览器自带语音识别 `zh-CN` 实时出字；
+   - **导入的视频 / 录音（或重录的现场录音）用本地 Whisper 转写**：模型在浏览器里跑（transformers.js + ONNX Runtime WASM），不需要任何 API Key，音频不出本机；三种模型可选——`极速 tiny`（约 45 MB）/ `标准 base`（约 82 MB）/ `精细 small`（约 255 MB，中文更准，推荐），首次选中时自动从镜像下载并缓存，之后离线也能用。中文转写结果会统一转成简体并带标点，转完可以逐字校对。
+   - 手写笔记识别：在「上课笔记」点「拍图识别」，选或拍手写笔记的照片，交给多模态模型转成文字追加到笔记里（公式用 LaTeX，看不清的字会标「□」），可以对照原图修改。
 3. **选择听众**：
    - 人设：`认真的同学` / `零基础小白` / `爱抬杠的辩手`
    - 强度：`轻轻问`（2 个追问，偏宽）/ `适中`（3 个）/ `追着问`（4 个，专挑边界与反例）
@@ -125,6 +131,8 @@ python server.py --open     # 或者 Windows 双击 start.bat，macOS/Linux 运�
 - **录制棚**
   - 摄像头预览（镜像切换）· 录制 / 暂停 / 续录 / 重录 · 计时 · 自动降级纯录音
   - Web Speech API 实时转写 + 停止后可编辑校对；字数 / 语速 / 过短或过快提示
+  - **导入已录好的讲解视频 / 录音**（`导入视频 / 录音` 入口）：视频在舞台回放、纯录音显示专属回放卡；自动用本地 Whisper 转写并填入讲稿，带下载 / 听写进度条；可随时「重新转写」，可选模型并记住选择
+  - **手写笔记识别**：`拍图识别` 支持一次选多张照片，逐张识别后追加到「上课笔记」，自动保存并同步到提示卡要点
   - 提示卡：本讲目标 + 课堂要点勾选清单
   - 「让 AI 听」分析遮罩；总评可选浏览器朗读
 - **反馈报告**
@@ -164,8 +172,10 @@ python server.py --open     # 或者 Windows 双击 start.bat，macOS/Linux 运�
 ## 数据与隐私
 
 - 专题、报告、题目、错题、卡片、学习记录：存在浏览器 `localStorage`（键 `talkback.v1`）。
-- 录像 Blob：存在本机 **IndexedDB**（库 `talkback-media`），**不上传**。
-- 只有在你点「让 AI 听 / 出题 / 提交回答」时，相关**文字**（讲稿、题目、回答）才会发给模型服务。
+- 录像 / 导入的视频与录音 Blob：存在本机 **IndexedDB**（库 `talkback-media`），**不上传**。
+- **语音转写完全在浏览器本地完成**：Whisper 模型文件首次从 `hf-mirror.com` 下载并缓存在浏览器里（transformers.js / ONNX Runtime 运行时已经内置在 `app/vendor/`，不依赖外部 CDN）；音频数据不会发给任何服务器。
+- 手写笔记识别会把**图片**发给模型服务（和「让 AI 听」共用同一个通道）；只发你主动选中的笔记照片，不包含录像。
+- 只有在你点「让 AI 听 / 出题 / 提交回答 / 拍图识别」时，相关**文字或笔记图片**（讲稿、题目、回答、笔记照片）才会发给模型服务。
 - `.env`、`.env.local` 已被 `.gitignore` 忽略；直连模式的 Key 只存在你自己的浏览器里。
 - 清理浏览器站点数据会清空本地记录，重要数据请在「档案」里导出备份。
 
@@ -178,10 +188,14 @@ TalkBack/
 ├── app/                      # 纯静态前端（可直接发布到 GitHub Pages）
 │   ├── index.html
 │   ├── css/style.css         # 设计系统：暖纸 · 墨色 · 朱砂（含暗色主题、打印样式、响应式）
+│   ├── vendor/               # 本地化运行时（不依赖外网 CDN）
+│   │   ├── transformers/     #   transformers.js + ONNX Runtime WASM（约 22 MB）
+│   │   └── opencc/t2cn.js    #   OpenCC 繁→简 转换
 │   └── js/
 │       ├── app.js            # 路由、导航、主题、帮助
 │       ├── store.js          # 状态、SRS 调度、掌握度、IndexedDB 视频存取、备份
-│       ├── ai.js             # 环境探测、模型调用、四个任务的提示词与结果规整
+│       ├── ai.js             # 环境探测、模型调用、五个任务（反馈/判分/出题/批改/手写识别）的提示词与结果规整
+│       ├── asr.js            # 本地语音转写：音轨解码 → Whisper（WASM）→ 简体转换
 │       ├── recorder.js       # MediaRecorder + Web Speech API 封装
 │       ├── util.js           # 图标、弹窗、格式化、示例数据
 │       └── views/            # flow / studio / report / practice / review / archive
@@ -192,7 +206,7 @@ TalkBack/
 └── .github/workflows/        # Pages 自动部署 + CI 语法检查
 ```
 
-**技术栈**：原生 HTML / CSS / ES Modules（零构建）、Python 标准库、DeepSeek（OpenAI 兼容）、MediaRecorder、Web Speech API、IndexedDB。
+**技术栈**：原生 HTML / CSS / ES Modules（零构建）、Python 标准库、DeepSeek（OpenAI 兼容）、MediaRecorder、Web Speech API、IndexedDB、transformers.js + Whisper（ONNX Runtime WASM）、OpenCC。
 
 ### 本地接口（`server.py`）
 
@@ -225,7 +239,16 @@ python -m py_compile server.py
 确认你是通过 `http://127.0.0.1:8788` 或 `https://` 打开的（直接双击 HTML 文件不行），并允许浏览器使用摄像头 / 麦克风。设备被会议软件占用时也会失败。没有摄像头会自动切到纯录音，也可以直接用文字讲稿。
 
 **实时转写没有字？**
-语音识别需要 Edge / Chrome 且联网；某些网络环境下会不可用。停止录制后在右侧手动输入或粘贴讲稿，AI 反馈完全一样。
+语音识别需要 Edge / Chrome 且联网；某些网络环境下会不可用。停止录制后在右侧手动输入或粘贴讲稿，AI 反馈完全一样；也可以录完后点讲稿下方的「重新转写」，让本地 Whisper 来转。
+
+**导入视频 / 录音转写失败或很慢？**
+- 第一次使用某个模型要下载 45~255 MB（进度条会显示「编码器 / 解码器 xx%」），只下一次；之后从浏览器缓存读取。
+- 时长 1 分钟左右的讲解，转写耗时大约是音频时长的 0.4~1 倍（`small` 最慢、最准；`tiny` 最快）。第一次加载模型还要再多等几秒到几十秒。
+- 提示「浏览器解不开这个文件的音轨」：多半是特殊编码，用手机相册或剪辑软件导出成 mp4 / mp3 再导入即可。
+- 视频绝大部分时长约 10 分钟以上建议先剪成小段；转写完成后请对照音视频校对讲稿，再点「让 AI 听」。
+
+**手写识别准吗？**
+对字迹清楚的笔记、公式和列表识别很好；连笔严重、字很小或光线差时会标「□」或认错，识别结果都进入「上课笔记」文本框，可以对照原图改。手写识别需要模型通道（和 AI 学生共用同一个 Key）；纯语音转写不需要 Key。
 
 **AI 报错 401 / 402 / 429？**
 分别是 Key 无效、余额不足、请求太频繁；页面会给出对应提示。检查 `.env` 后重启 `server.py`。
@@ -240,6 +263,8 @@ python -m py_compile server.py
 
 ## 路线图
 
+- [x] 导入已录好的讲解视频 / 录音，本地 Whisper 自动转写（零 Key）
+- [x] 手写笔记拍照识别（多模态模型），识别结果并入上课笔记
 - [ ] 讲解视频的逐句时间戳，点击文字跳到录像对应位置
 - [ ] 同一专题多次讲解的对比（哪里进步了、哪里又卡住了）
 - [ ] 导出 Anki `.apkg`
@@ -250,6 +275,8 @@ python -m py_compile server.py
 
 - [OpenMAIC](https://github.com/THU-MAIC/OpenMAIC) —— 上课环节的灵感与入口
 - [DeepTutor](https://github.com/HKUDS/DeepTutor) —— 诊断、练习、掌握、复习的工作台思路
+- [transformers.js](https://github.com/huggingface/transformers.js) 与 [Whisper](https://github.com/openai/whisper)（Xenova 的 ONNX 权重）—— 浏览器里的本地语音转写
+- [OpenCC](https://github.com/troy351/opencc-js) —— 转写结果的繁简转换
 - 费曼学习法：*如果你不能用简单的话讲清楚，说明你还没真正弄懂。*
 
 ## License

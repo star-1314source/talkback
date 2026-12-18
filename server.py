@@ -192,7 +192,7 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0") or "0")
         except ValueError:
             return None
-        if length <= 0 or length > 4 * 1024 * 1024:
+        if length <= 0 or length > 16 * 1024 * 1024:  # 含手写笔记图片（base64）时体积会大一些
             return None
         try:
             return json.loads(self.rfile.read(length).decode("utf-8"))

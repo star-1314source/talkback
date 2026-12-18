@@ -338,3 +338,28 @@ export async function gradeQuiz({ items, answers, topic }) {
   }
   return out;
 }
+
+/** 任务五：手写笔记识别（多模态模型看图转文字） */
+export async function ocrHandwriting(dataUrl, { hint = '' } = {}) {
+  const messages = [
+    {
+      role: 'system',
+      content: `你是一位细心的笔记识别助手，专门把手写或印刷的课堂笔记图片转成文字。
+规则：
+- 逐字转写图片里的内容，保留原有的换行、分点、编号和层级。
+- 数学公式、符号用 LaTeX（$...$）表示；普通文字不要加多余标记。
+- 表格改写成简洁的逐行文字；示意图只用一句简短的话注明（如「[示意图：……]」）。
+- 字迹看不清的地方写「□」占位，不要猜、不要脑补，也不要解释或补充图片里没有的内容。
+- 只输出转写出来的文字本身。`,
+    },
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: hint ? `请转写这张笔记图片。${hint}` : '请转写这张笔记图片。' },
+        { type: 'image_url', image_url: { url: dataUrl } },
+      ],
+    },
+  ];
+  const text = await chat(messages, { json: false, temperature: 0.1, maxTokens: 2200 });
+  return String(text || '').trim();
+}
