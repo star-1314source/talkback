@@ -150,7 +150,7 @@ OpenMAIC 的课堂存在 PostgreSQL 的 `document_stages`（名称 / 时间）�
 
 ## 7. 怎么验证（可复跑）
 
-端到端验证脚本（Playwright + 真实服务）放在本机 `桌面/qiao/` 下，运行时需要 1/2/4/5/6 都在线：
+端到端验证脚本（Playwright + 真实服务）放在本机 `桌面/qiao/TalkBack_Hub_验证/` 下（`_tb_hub_e2e.mjs`、`_tb_hub_autosync.mjs`、`_tb_hub_practice.mjs`，结果 JSON 与截图同目录），运行时需要 1/2/4/5/6 都在线：
 
 | 脚本 | 验证内容 | 最近结果 |
 | --- | --- | --- |
@@ -160,7 +160,7 @@ OpenMAIC 的课堂存在 PostgreSQL 的 `document_stages`（名称 / 时间）�
 | `node OpenMAIC/scripts/hub-export.mjs --all` | 把 OpenMAIC 现有 30 节课全部推送进 DeepTutor | 30/30 indexed，0 失败 |
 | `node OpenMAIC/scripts/hub-watch.mjs --once` | 自动同步首轮状态初始化；之后改任一课堂的 `updated_at`，5 秒内被自动检测推送；单实例锁生效 | 通过（日志见 `OpenMAIC/data/deeptutor-hub-sync.log`） |
 
-`OpenMAIC/scripts/hub-export.mjs` 的代码逻辑已封装进 `scripts/hub-sync-lib.mjs`，手动导出与自动守护共用同一套载荷生成逻辑。
+手动导出与自动守护共用 `OpenMAIC/scripts/hub-sync-lib.mjs` 的载荷生成逻辑；全量同步日志与守护日志也在验证目录（`OpenMAIC_全量同步日志.txt`、`OpenMAIC_自动同步守护日志.txt`）。
 
 ---
 
