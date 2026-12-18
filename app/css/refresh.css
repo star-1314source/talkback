@@ -110,12 +110,11 @@ body::before, body::after { display: none; }
 .fx-aurora.b {
   width: 56vw; height: 50vw; right: -14vw; top: 2vh;
   background: radial-gradient(closest-side, var(--aurora-2), transparent 72%);
-  animation: auroraB 32s ease-in-out infinite alternate;
+  /* 只有 a 块缓慢漂移；b/c 保持静态，省两块整屏层的逐帧合成 */
 }
 .fx-aurora.c {
   width: 62vw; height: 50vw; left: 18vw; bottom: -26vw;
   background: radial-gradient(closest-side, var(--aurora-3), transparent 72%);
-  animation: auroraC 38s ease-in-out infinite alternate;
 }
 .fx-grid {
   position: absolute; inset: 0;
@@ -167,7 +166,7 @@ body::before, body::after { display: none; }
 .rail::before {
   content: ""; position: absolute; left: -50%; top: -12%; width: 200%; height: 44%;
   background: radial-gradient(closest-side, rgba(var(--glow), .26), transparent 70%);
-  filter: blur(10px); pointer-events: none;
+  pointer-events: none;
   animation: railBreath 9s ease-in-out infinite alternate;
 }
 .rail > * { position: relative; z-index: 1; }
