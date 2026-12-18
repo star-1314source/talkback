@@ -1,6 +1,8 @@
-// 写题 · 出题、作答、判分、错题入库
+// 写题 · 出题、作答、判分、错题入库、知识点掌握与订正
 import {
   state, currentUnit, getUnit, setCurrentUnit, saveQuiz, getReport, getQuiz, memoryPrompt, studyText,
+  unitKeypoints, kpStatOf, kpLabel, kpGatePassed, kpDifficultyPlan, recentStems, attachCitations,
+  kbChunks, dueRetestKps, applyCorrection, textSimilarity, profilePrompt, synthesizeProfile, DIFFS,
 } from '../store.js';
 import { genQuiz, gradeQuiz, aiReady } from '../ai.js';
 import {
@@ -13,18 +15,38 @@ const P = {
   phase: 'setup', // setup | loading | quiz | grading | result
   topic: '', subject: '', notes: '', weak: [],
   items: [], answers: {}, idx: 0, results: [], score: 0, comment: {},
-  count: 5, difficulty: 'standard', demo: false, quizId: null, createdAt: 0,
+  count: 5, difficulty: 'adaptive', demo: false, quizId: null, createdAt: 0,
   startedAt: 0, saving: false,
+  kpBefore: {}, kpChanges: [], retest: false, retestActive: false, retestKps: [], corrTry: {},
 };
 
 function resetSession() {
   P.phase = 'setup'; P.items = []; P.answers = {}; P.idx = 0; P.results = []; P.score = 0; P.comment = {};
   P.demo = false; P.quizId = null; P.saving = false;
+  P.kpBefore = {}; P.kpChanges = []; P.corrTry = {}; P.retestActive = false; P.retestKps = [];
+}
+
+function snapshotKp(unit) {
+  const out = {};
+  for (const k of unitKeypoints(unit)) out[k] = kpStatOf(unit.id, k).score || 0;
+  return out;
+}
+
+function bestKpFor(unit, text) {
+  const kps = unitKeypoints(unit);
+  if (!kps.length) return '';
+  let best = '', bs = 0;
+  for (const k of kps) {
+    const s = textSimilarity(k, text);
+    if (s > bs) { bs = s; best = k; }
+  }
+  return bs >= 0.22 ? best : '';
 }
 
 function collectWeak(unit, report) {
   if (!unit) return [];
-  const out = memoryPrompt(unit.id);
+  const q = [P.topic, P.notes, ...(unitKeypoints(unit))].join(' ');
+  const out = memoryPrompt(unit.id, q);
   const rep = report || (unit.reportIds.length ? getReport(unit.reportIds[0]) : null);
   if (!rep || !rep.feedback) return out.slice(0, 5);
   const fb = rep.feedback;
@@ -71,6 +93,9 @@ function renderSetup() {
   const page = P.page;
   const unit = P.unit;
   const weak = P.weak;
+  const kps = unit ? unitKeypoints(unit) : [];
+  const plan = unit ? kpDifficultyPlan(unit) : [];
+  const dueCount = unit ? dueRetestKps(unit).length : 0;
   page.innerHTML = `
     <div class="page-head">
       <div>
@@ -84,9 +109,14 @@ function renderSetup() {
       </div>
     </div>
 
+    ${P.retest ? `
+      <div class="card retest-banner" data-retest-banner>
+        ${icon('clock')} <b>保持测试模式</b>：只考 12 小时前已经过门槛的要点（${dueCount} 个），用偏难题复核——通过了保持「已掌握」，没过就压回「在学」。
+      </div>` : ''}
+
     ${weak.length ? `
     <div class="card panel" style="padding:16px 20px;margin-bottom:16px;border-left:3px solid var(--amber)">
-      <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px;margin-bottom:8px">${icon('target')} 本次重点检验 ${weak.length} 个薄弱点 <span class="muted" style="font-weight:400;font-size:12.5px">来自 AI 学生记住的盲点与误区</span></div>
+      <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px;margin-bottom:8px">${icon('target')} 本次重点检验 ${weak.length} 个薄弱点 <span class="muted" style="font-weight:400;font-size:12.5px">来自 AI 学生记住的盲点与误区（按需召回）</span></div>
       <div style="display:flex;flex-direction:column;gap:6px;font-size:13.5px;color:var(--ink-2);line-height:1.65">
         ${weak.map((w, i) => `<div style="display:flex;gap:8px"><span class="mono muted" style="flex:none">${i + 1}.</span><span>${esc(w)}</span></div>`).join('')}
       </div>
@@ -106,6 +136,7 @@ function renderSetup() {
       <div class="field">
         <label for="pr-diff">难度</label>
         <select class="select" id="pr-diff">
+          <option value="adaptive" ${P.difficulty === 'adaptive' ? 'selected' : ''}>自适应（按掌握度）</option>
           <option value="easy" ${P.difficulty === 'easy' ? 'selected' : ''}>基础</option>
           <option value="standard" ${P.difficulty === 'standard' ? 'selected' : ''}>适中</option>
           <option value="hard" ${P.difficulty === 'hard' ? 'selected' : ''}>偏难</option>
@@ -114,9 +145,24 @@ function renderSetup() {
       <button class="btn accent" id="btn-gen" type="button">${icon('sparkle')} 出题</button>
     </div>
 
+    ${kps.length ? `
+      <div class="card plan-card">
+        <div class="plan-head">${icon('zap')} 自适应难度计划 <span class="muted">每个要点按掌握度决定下一题难易；最近 24 小时出过的题会被避开</span></div>
+        <div class="plan-list">
+          ${plan.map((p) => {
+            const s = kpStatOf(unit.id, p.kp);
+            return `<div class="plan-item">
+              <span class="plan-kp">${esc(snip(p.kp, 36))}</span>
+              <span class="plan-state">${s.attempts ? `${s.score} 分 · ${kpLabel(s)}` : '未开始'}</span>
+              <span class="quiz-diff d-${p.difficulty}">${DIFFS[p.difficulty]?.label || '适中'}</span>
+            </div>`;
+          }).join('')}
+        </div>
+      </div>` : ''}
+
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
       <div class="muted" style="font-size:13px;line-height:1.7">
-        ${P.notes ? `出题依据：知识清单与笔记（共 ${P.notes.split('\n').filter((s) => s.trim()).length} 条）+ 主题` : (unit ? '还没有知识清单？去「上课」把课堂收进来，或在专题页记几条要点；也可以直接按主题出题。' : '在「今天」建一个专题后，题目会自动挂到那个专题下。')}
+        ${P.notes ? `出题依据：知识清单与笔记（共 ${P.notes.split('\n').filter((s) => s.trim()).length} 条）+ 主题；题目会按知识库标出处 [K#]` : (unit ? '还没有知识清单？去「上课」把课堂收进来，或在专题页记几条要点；也可以直接按主题出题。' : '在「今天」建一个专题后，题目会自动挂到那个专题下。')}
       </div>
       <button class="btn ghost sm" id="btn-demo" type="button" title="不调用模型，用内置的热力学示例题组看看流程">${icon('fileText')} 用示例题组（离线）</button>
     </div>
@@ -128,7 +174,7 @@ function renderSetup() {
         <div class="card unit-row" style="cursor:default">
           <div class="u-main">
             <div class="u-title" style="font-size:15px">${esc(q.title)}</div>
-            <div class="u-meta"><span class="tag">${q.mode === 'demo' ? '示例' : 'AI 出题'}</span><span>${q.items.length} 题</span><span>${fmtDate(q.createdAt)}</span></div>
+            <div class="u-meta"><span class="tag">${q.mode === 'demo' ? '示例' : q.mode === 'retest' ? '保持测试' : 'AI 出题'}</span><span>${q.items.length} 题</span><span>${fmtDate(q.createdAt)}</span></div>
           </div>
           <div class="r-score serif" style="font-size:24px;font-weight:700;width:52px;text-align:right">${q.score}<small style="font-size:11px;color:var(--muted);font-weight:400;font-family:var(--mono)"> 分</small></div>
         </div>`).join('')}
@@ -150,15 +196,28 @@ function renderLoading(title, text) {
 
 async function startGenerate(demo) {
   const page = P.page;
+  const unit = P.unit;
+  const kps = unit ? unitKeypoints(unit) : [];
   const topic = page.querySelector('#pr-topic').value.trim();
   if (!topic) { toast('先写下要检验的主题', 'err'); page.querySelector('#pr-topic').focus(); return; }
   P.topic = topic;
   P.count = Number(page.querySelector('#pr-count').value) || 5;
-  P.difficulty = page.querySelector('#pr-diff').value || 'standard';
+  P.difficulty = page.querySelector('#pr-diff').value || 'adaptive';
   P.demo = demo;
+  P.retestKps = P.retest && unit ? dueRetestKps(unit) : [];
+  P.retestActive = P.retestKps.length > 0;
+  P.kpBefore = unit ? snapshotKp(unit) : {};
+
   if (demo) {
-    P.items = demoQuiz(topic);
-    P.answers = {}; P.idx = 0; P.results = []; P.comment = {};
+    P.items = demoQuiz(topic).map((it, i) => ({
+      ...it,
+      difficulty: 'medium',
+      kp: P.retestActive
+        ? P.retestKps[i % P.retestKps.length]
+        : (kps.length ? (bestKpFor(unit, `${it.stem} ${it.explanation || ''}`) || kps[i % kps.length]) : ''),
+    }));
+    if (unit) attachCitations(P.items, unit);
+    P.answers = {}; P.idx = 0; P.results = []; P.comment = {}; P.corrTry = {};
     P.createdAt = Date.now(); P.startedAt = Date.now(); P.phase = 'quiz';
     renderQuiz();
     return;
@@ -168,12 +227,33 @@ async function startGenerate(demo) {
     return;
   }
   P.phase = 'loading';
-  renderLoading('老师正在出题…', `围绕「${topic}」出 ${P.count} 道题，大概需要 10~20 秒`);
+  renderLoading(
+    P.retestActive ? '正在准备保持测试…' : '老师正在出题…',
+    P.retestActive
+      ? `针对 ${P.retestKps.length} 个到期要点出 ${P.count} 道偏难的题，大概需要 10~20 秒`
+      : `围绕「${topic}」出 ${P.count} 道题，大概需要 10~20 秒`,
+  );
   try {
+    const kb = unit ? kbChunks(unit).slice(0, 18) : [];
+    const plan = unit ? kpDifficultyPlan(unit) : [];
+    const avoid = recentStems(P.unitId);
     const items = await genQuiz({
-      topic, subject: P.subject, notes: P.notes, weak: P.weak, count: P.count, difficulty: P.difficulty,
+      topic, subject: P.subject, notes: P.notes, kb, weak: P.weak,
+      memory: memoryPrompt(P.unitId, `${topic} ${P.weak.join(' ')} ${kps.join(' ')}`),
+      profile: profilePrompt(P.unitId),
+      avoid, keypoints: kps, count: P.count, difficulty: P.difficulty,
+      plan: P.retestActive ? P.retestKps.map((k) => ({ kp: k, difficulty: 'hard', why: '保持测试' })) : plan,
+      retest: P.retestActive ? P.retestKps : [],
     });
-    P.items = items; P.answers = {}; P.idx = 0; P.results = []; P.comment = {};
+    for (const it of items) {
+      if (P.retestActive && !it.kp) it.kp = P.retestKps[0];
+      if (!it.kp && unit) it.kp = bestKpFor(unit, `${it.stem} ${it.explanation || ''}`);
+    }
+    // 同题冷却兜底：去掉与 24 小时内完全相同的题干
+    const fresh = items.filter((it) => !avoid.includes(snip(it.stem, 70)));
+    P.items = fresh.length ? fresh : items;
+    if (unit) attachCitations(P.items, unit);
+    P.answers = {}; P.idx = 0; P.results = []; P.comment = {}; P.corrTry = {};
     P.createdAt = Date.now(); P.startedAt = Date.now(); P.phase = 'quiz';
     renderQuiz();
   } catch (e) {
@@ -190,14 +270,18 @@ function renderQuiz() {
   const given = P.answers[keyOf(i)];
   const isLast = i === P.items.length - 1;
   const pct = Math.round((i / P.items.length) * 100);
+  const modeTag = P.retestActive
+    ? ' <span class="tag accent" style="vertical-align:middle;font-family:var(--sans)">保持测试</span>'
+    : P.demo ? ' <span class="tag amber" style="vertical-align:middle;font-family:var(--sans)">示例题组</span>' : '';
+  const diffTag = it.difficulty ? `<span class="quiz-diff d-${it.difficulty}">${DIFFS[it.difficulty]?.label || ''}</span>` : '';
   if (it.type === 'choice') {
     page.innerHTML = `
       <div class="page-head" style="padding-bottom:12px">
-        <div><div class="eyebrow">Practice · 写题</div><h1 class="page-title" style="font-size:26px">${esc(P.topic)}${P.demo ? ' <span class="tag amber" style="vertical-align:middle;font-family:var(--sans)">示例题组</span>' : ''}</h1></div>
+        <div><div class="eyebrow">Practice · 写题</div><h1 class="page-title" style="font-size:26px">${esc(P.topic)}${modeTag}</h1></div>
         <div class="head-actions"><button class="btn ghost sm" id="btn-quit" type="button">${icon('x')} 退出本组</button></div>
       </div>
       <div class="card quiz-card">
-        <div class="quiz-top"><span class="tag">${esc(it.tag)}</span><span class="quiz-prog">第 ${i + 1} / ${P.items.length} 题 · 单选</span></div>
+        <div class="quiz-top"><span class="tag">${esc(it.tag)}</span>${diffTag}<span class="quiz-prog">第 ${i + 1} / ${P.items.length} 题 · 单选</span></div>
         <div class="quiz-bar"><i style="width:${pct}%"></i></div>
         <p class="stem" data-stem>${esc(it.stem)}</p>
         <div class="options">
@@ -219,11 +303,11 @@ function renderQuiz() {
   } else {
     page.innerHTML = `
       <div class="page-head" style="padding-bottom:12px">
-        <div><div class="eyebrow">Practice · 写题</div><h1 class="page-title" style="font-size:26px">${esc(P.topic)}${P.demo ? ' <span class="tag amber" style="vertical-align:middle;font-family:var(--sans)">示例题组</span>' : ''}</h1></div>
+        <div><div class="eyebrow">Practice · 写题</div><h1 class="page-title" style="font-size:26px">${esc(P.topic)}${modeTag}</h1></div>
         <div class="head-actions"><button class="btn ghost sm" id="btn-quit" type="button">${icon('x')} 退出本组</button></div>
       </div>
       <div class="card quiz-card">
-        <div class="quiz-top"><span class="tag">${esc(it.tag)}</span><span class="quiz-prog">第 ${i + 1} / ${P.items.length} 题 · 简答</span></div>
+        <div class="quiz-top"><span class="tag">${esc(it.tag)}</span>${diffTag}<span class="quiz-prog">第 ${i + 1} / ${P.items.length} 题 · 简答</span></div>
         <div class="quiz-bar"><i style="width:${pct}%"></i></div>
         <p class="stem" data-stem>${esc(it.stem)}</p>
         <textarea class="textarea short-ans" id="short-ans" placeholder="用自己的话写，不用背原文；写要点就行……（Ctrl + Enter 下一题）">${esc(given || '')}</textarea>
@@ -260,6 +344,14 @@ function nextQuestion() {
   } else {
     submitQuiz();
   }
+}
+
+function refreshKpChanges() {
+  if (!P.unitId) return;
+  P.kpChanges = P.kpChanges.map((c) => {
+    const s = kpStatOf(P.unitId, c.kp);
+    return { ...c, after: s.score, label: kpLabel(s), gate: kpGatePassed(s), stat: s };
+  });
 }
 
 async function submitQuiz() {
@@ -302,7 +394,8 @@ async function submitQuiz() {
 
   // 入库（挂到当前专题）
   const quiz = {
-    id: P.quizId || uid('qz'), unitId: P.unitId, title: P.topic, mode: P.demo ? 'demo' : 'ai',
+    id: P.quizId || uid('qz'), unitId: P.unitId, title: P.topic,
+    mode: P.retestActive ? 'retest' : (P.demo ? 'demo' : 'ai'),
     createdAt: P.createdAt || Date.now(), items: P.items.map((it) => ({ ...it })),
     answers: { ...P.answers }, results, score, difficulty: P.difficulty,
   };
@@ -311,13 +404,70 @@ async function submitQuiz() {
     P.saving = true;
     saveQuiz(quiz);
   }
+  // 记录每个知识点在本次练习前后的变化，结果页展示
+  const seen = new Set();
+  P.kpChanges = [];
+  if (P.unitId) {
+    for (const it of P.items) {
+      if (!it.kp || seen.has(it.kp)) continue;
+      seen.add(it.kp);
+      const idx = P.items.indexOf(it);
+      const r = P.results[idx];
+      const s = kpStatOf(P.unitId, it.kp);
+      P.kpChanges.push({
+        kp: it.kp, before: P.kpBefore?.[it.kp] ?? 0, after: s.score,
+        label: kpLabel(s), gate: kpGatePassed(s), stat: s, correct: !!(r && r.correct),
+      });
+    }
+  }
   renderResult();
+}
+
+function kpChangesHTML() {
+  if (!P.kpChanges.length) return '';
+  const rows = P.kpChanges.map((c) => {
+    const s = c.stat || {};
+    const cls = c.label === '已掌握' ? 'done' : s.attempts ? 'doing' : '';
+    const delta = c.after - c.before;
+    return `<div class="kpc-row">
+      <div class="kpc-main">
+        <div class="kpc-kp">${esc(c.kp)}</div>
+        <div class="kpc-meta">掌握度 ${c.before} → <b>${c.after}</b>${delta ? `（${delta > 0 ? '+' : ''}${delta}）` : ''} · 连对 ${s.streak || 0} · 偏难题答对 ${s.hardCorrect || 0}${s.capHit ? ` · 本次答对达到上限 ${s.capHit}` : ''}</div>
+      </div>
+      <span class="tag ${cls === 'done' ? 'jade' : cls === 'doing' ? 'amber' : ''}">${c.label}</span>
+    </div>`;
+  }).join('');
+  return `
+    <div class="card kp-change" data-kp-change>
+      <div class="kpc-head">${icon('target')} 知识点掌握 <span class="muted">门槛：≥75 分 · 连对 ≥2 · 答对过 1 道偏难题；累计答对第 1 次封顶 50、第 2 次封顶 80</span></div>
+      <div class="kpc-list">${rows}</div>
+    </div>`;
+}
+
+function correctionHTML(it, r, saved) {
+  if (r.correct) return '';
+  const corr = saved && saved.corrections ? saved.corrections[it.id] : null;
+  if (corr) {
+    const stat = it.kp && P.unitId ? kpStatOf(P.unitId, it.kp) : null;
+    return `<div class="corr-box done" data-corr="${esc(it.id)}">
+      <div class="corr-head">${icon('check')} 第二次作答：答对了，已补记一次证据${stat ? ` · 当前掌握度 ${stat.score}（${kpLabel(stat)}）` : ''}</div>
+    </div>`;
+  }
+  return `<div class="corr-box" data-corr="${esc(it.id)}">
+    <div class="corr-head">${icon('refresh')} 错题订正 · 第二次作答 <span>答对可补一次证据，累计第 2 次答对后掌握度上限升到 80</span></div>
+    ${it.type === 'choice'
+      ? `<div class="corr-opts">${it.options.map((o, k) => `<button type="button" class="corr-opt" data-corr-opt="${k}">${'ABCD'[k]}. ${esc(o)}</button>`).join('')}</div>`
+      : `<textarea class="textarea corr-ta" data-corr-ta placeholder="再写一次，对照上面的得分要点……">${esc(P.corrTry[it.id] || '')}</textarea>
+         <button class="btn soft sm" type="button" data-corr-submit>提交订正</button>`}
+    <div class="corr-fb" data-corr-fb></div>
+  </div>`;
 }
 
 function renderResult() {
   const page = P.page;
   const okCount = P.results.filter((r) => r.correct).length;
   const wrong = P.results.length - okCount;
+  const saved = getQuiz(P.quizId);
   const headline = P.score >= 90 ? '漂亮，基本全对' : P.score >= 75 ? '不错，再补一两处就行' : P.score >= 60 ? '过了，但还有明显漏洞' : '这块还没吃透，回去补一补';
   const summary = P.score >= 90 ? '可以直接去「讲回去」了——试着把整块讲给 AI 学生听。' : P.score >= 60 ? '错题已经进错题本和复习队列；建议先把错题讲明白，再讲整块。' : '建议回专题页再看一遍课 / 笔记，然后重做一组。';
 
@@ -327,6 +477,11 @@ function renderResult() {
       <div class="head-actions"><a class="btn ghost sm" href="#/flow">${icon('arrowLeft')} 回到专题</a></div>
     </div>
 
+    ${P.retestActive ? `
+      <div class="card retest-banner">
+        ${icon('clock')} <b>保持测试结果</b>：${wrong === 0 ? '全部通过，这些要点继续保持「已掌握」，3 天后会再测一次。' : `${wrong} 个要点没守住，已压回「在学」——回去补一补再来。`}
+      </div>` : ''}
+
     <div class="card result-hero">
       <div class="result-score"><div class="num">${P.score}<small> 分</small></div><div class="cap">本次得分</div></div>
       <div class="result-info">
@@ -334,7 +489,7 @@ function renderResult() {
         <p>答对 ${okCount} / ${P.items.length} 题。${wrong ? `<b style="color:var(--ink)">${wrong} 道错题已自动进错题本，并生成复习卡片</b>；接下来把错题讲明白，比再做十道新题有用。` : '全对！错题本没有新增。'}</p>
         <p style="margin-top:6px;color:var(--muted);font-size:13px">${summary}</p>
         <div class="pills">
-          <span class="tag ${P.demo ? 'amber' : ''}">${P.demo ? '示例题组' : 'AI 出题'}</span>
+          <span class="tag ${P.demo ? 'amber' : ''}">${P.retestActive ? '保持测试' : P.demo ? '示例题组' : 'AI 出题'}</span>
           <span class="tag">${P.items.filter((i) => i.type === 'choice').length} 选择 · ${P.items.filter((i) => i.type === 'short').length} 简答</span>
           <span class="tag">${fmtDate(P.createdAt || Date.now())}</span>
         </div>
@@ -346,6 +501,8 @@ function renderResult() {
       </div>
     </div>
 
+    ${kpChangesHTML()}
+
     <div class="sec-head"><h2>逐题回顾 <span class="count">${P.items.length} 题</span></h2></div>
     <div>
       ${P.items.map((it, i) => {
@@ -356,7 +513,7 @@ function renderResult() {
           <div class="rev-head">
             <span class="rev-mark ${r.correct ? 'ok' : 'bad'}">${icon(r.correct ? 'check' : 'x')}</span>
             <div class="rev-stem">${i + 1}. ${esc(it.stem)}</div>
-            <span class="rev-meta">${it.points} 分 · 得 ${Math.round(r.score * it.points / 100)}</span>
+            <span class="rev-meta">${it.difficulty ? `${DIFFS[it.difficulty]?.label || ''} · ` : ''}${it.points} 分 · 得 ${Math.round(r.score * it.points / 100)}</span>
           </div>
           <div class="rev-lines">
             ${it.type === 'choice' ? `
@@ -368,6 +525,9 @@ function renderResult() {
               ${r.correct ? '' : `<div class="rev-correct"><span class="lbl">参考答案</span>${esc(correctTextOf(it))}${it.keyPoints?.length ? `<div style="margin-top:6px;color:var(--muted);font-size:13px">得分要点：${esc(it.keyPoints.join('；'))}</div>` : ''}</div>`}
             `}
             ${it.explanation ? `<div class="rev-exp"><span class="lbl">解析</span>${esc(it.explanation)}</div>` : ''}
+            ${it.cite ? `<div class="rev-cite">${icon('bookOpen')} 依据 <b>[${esc(it.cite.id)}]</b> ${esc(it.cite.src)}：${esc(it.cite.text)}</div>` : ''}
+            ${it.kp ? `<div class="rev-kp">${icon('target')} 对应要点：${esc(it.kp)}</div>` : ''}
+            ${correctionHTML(it, r, saved)}
           </div>
         </div>`;
       }).join('')}
@@ -382,6 +542,44 @@ function renderResult() {
   const again = () => { P.phase = 'setup'; resetSession(); P.weak = []; renderSetup(); window.scrollTo(0, 0); };
   page.querySelector('#btn-again')?.addEventListener('click', again);
   page.querySelector('#btn-again2')?.addEventListener('click', again);
+
+  // 错题订正 · 第二次作答
+  page.querySelectorAll('[data-corr]').forEach((box) => {
+    const it = P.items.find((x) => x.id === box.dataset.corr);
+    if (!it) return;
+    const fb = box.querySelector('[data-corr-fb]');
+    const finish = async (given) => {
+      let ok = false, note = '';
+      if (it.type === 'choice') {
+        ok = Number(given) === it.answer;
+        if (!ok) note = '这个选项不对，再想想（对照上面的正确答案和解析）';
+      } else {
+        const text = String(given || '').trim();
+        if (text.length < 2) { if (fb) fb.textContent = '至少写两个要点再提交'; return; }
+        let res;
+        if (P.demo || !aiReady()) res = heuristicGrade(it, text);
+        else {
+          try { const g = await gradeQuiz({ items: [it], answers: { [it.id]: text }, topic: P.topic }); res = g[it.id] || heuristicGrade(it, text); }
+          catch { res = heuristicGrade(it, text); }
+        }
+        ok = (res.score || 0) >= 70;
+        note = `${res.verdict || ''}${res.comment ? `：${res.comment}` : ''}`;
+      }
+      if (!ok) { if (fb) fb.textContent = note || '还不对，再试一次'; return; }
+      applyCorrection(P.quizId, it.id, { correct: true });
+      P.corrTry[it.id] = '';
+      refreshKpChanges();
+      const y = window.scrollY;
+      renderResult();
+      window.scrollTo(0, y);
+      toast('第二次答对了，已补记一次证据');
+    };
+    box.querySelectorAll('[data-corr-opt]').forEach((b) => b.addEventListener('click', () => finish(Number(b.dataset.corrOpt))));
+    const ta = box.querySelector('[data-corr-ta]');
+    const sub = box.querySelector('[data-corr-submit]');
+    if (ta) ta.addEventListener('input', () => { P.corrTry[it.id] = ta.value; });
+    if (sub) sub.addEventListener('click', () => finish(ta ? ta.value : ''));
+  });
 }
 
 async function quitQuiz() {
@@ -390,6 +588,8 @@ async function quitQuiz() {
     if (!ok) return;
   }
   resetSession();
+  const keepRetest = P.retest;
+  P.retest = keepRetest;
   renderSetup();
 }
 
@@ -403,8 +603,26 @@ export async function render(page, params) {
   P.subject = unit?.subject || '';
   P.notes = studyText(unit);
   P.weak = collectWeak(unit);
-  P.count = 5; P.difficulty = 'standard';
+  P.count = 5; P.difficulty = 'adaptive';
+  P.retest = params.retest === '1';
   if (unit) setCurrentUnit(unit.id);
+  synthesizeProfile();
+  if (P.retest) {
+    const due = unit ? dueRetestKps(unit) : [];
+    if (!due.length) {
+      toast('现在没有到期的保持测试', 'ok');
+      P.retest = false;
+    } else {
+      P.count = 3;
+      renderSetup();
+      setTimeout(() => {
+        const demo = !aiReady();
+        startGenerate(demo);
+        if (demo) toast('未配置模型，已用示例题组演示保持测试', 'ok', 4000);
+      }, 60);
+      return;
+    }
+  }
   renderSetup();
 }
 

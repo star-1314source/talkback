@@ -2,7 +2,8 @@
 import {
   state, createUnit, currentUnit, getUnit, setCurrentUnit, updateUnit, toggleClassDone,
   deleteUnit, unitStage, unitMastery, streak, dueCards, todaySeconds, saveNow, log,
-  unitMemory, deleteMemory, removeKeypoint, MEMORY_KINDS,
+  unitMemory, deleteMemory, removeKeypoint, MEMORY_KINDS, kpStatOf, kpLabel, kpGatePassed,
+  unitMaterials, addMaterial, removeMaterial, memoryTraces, synthesizeProfile,
 } from '../store.js';
 import { getEnv, checkOpenmaic, aiStatusText, aiReady } from '../ai.js';
 import { icon, esc, toast, modal, confirmDialog, ring, debounce, fmtDate, fmtDur, fmtClock, SUBJECTS, snip } from '../util.js';
@@ -77,13 +78,32 @@ function stepState(done) {
 function kpCardHTML(unit) {
   const kps = unit.keypoints || [];
   if (!kps.length) return '';
+  let mastered = 0;
+  for (const k of kps) if (kpGatePassed(kpStatOf(unit.id, k))) mastered += 1;
   return `
     <div class="kp-card" data-kp>
-      <div class="kp-head">${icon('lightbulb')} 知识清单 <span class="count">${kps.length}</span><span class="kp-sub">收自课堂 · 出题、开讲、复盘都用它</span></div>
+      <div class="kp-head">${icon('lightbulb')} 知识清单 <span class="count">${kps.length}</span><span class="kp-sub">收自课堂 · 出题、开讲、复盘都用它 · 已过门槛 ${mastered}/${kps.length}</span></div>
       <div class="kp-list">
-        ${kps.map((k, i) => `<div class="kp-item"><span class="kp-num">${String(i + 1).padStart(2, '0')}</span><span class="kp-text">${esc(k)}</span><button type="button" class="kp-x" data-del-kp="${i}" title="删掉这条">${icon('x')}</button></div>`).join('')}
+        ${kps.map((k, i) => {
+          const s = kpStatOf(unit.id, k);
+          const label = kpLabel(s);
+          const cls = label === '已掌握' ? 'done' : label === '在学' ? 'doing' : '';
+          return `<div class="kp-item" data-kp-row="${i}">
+            <span class="kp-num">${String(i + 1).padStart(2, '0')}</span>
+            <span class="kp-text">${esc(k)}</span>
+            <span class="kp-mastery ${cls}" title="掌握度 ${s.score} · 连对 ${s.streak} · 偏难题答对 ${s.hardCorrect}${s.gateAt ? ' · 已过门槛' : ''}">${cls === 'done' ? icon('check') : ''}${label === '未开始' ? '—' : s.score}</span>
+            <button type="button" class="kp-x" data-del-kp="${i}" title="删掉这条">${icon('x')}</button>
+          </div>`;
+        }).join('')}
       </div>
     </div>`;
+}
+
+const TRACE_SRC = { report: '讲评', quiz: '错题', correction: '订正', retest: '保持测试', manual: '手工', auto: '自动' };
+function traceKindLabel(kind) {
+  const [src, k] = String(kind || '').split(':');
+  const s = TRACE_SRC[src] || src || '记录';
+  return `${s}${k === 'error' ? ' · 误区' : k === 'gap' ? ' · 盲点' : ''}`;
 }
 
 function memoryHTML(unit) {
@@ -93,14 +113,23 @@ function memoryHTML(unit) {
     <div class="mem-card" data-memory>
       <div class="mem-head">
         <div class="mem-title">${icon('brain')} AI 学生记住的 <span class="count">${all.length}</span></div>
-        <span class="mem-sub">只属于这个专题 · 下次出题和讲评会参考它</span>
+        <span class="mem-sub">L2 事实 · 每条都能展开证据链 · 下次出题和讲评会按需召回</span>
       </div>
       ${mem.length ? `<div class="mem-list">
         ${mem.map((m) => {
           const k = MEMORY_KINDS[m.kind] || MEMORY_KINDS.gap;
+          const traces = memoryTraces(m);
+          const ev = m.evidence || (m.traceIds && m.traceIds.length) || 1;
           return `<div class="mem-item">
             <span class="tag ${k.tag}">${k.label}</span>
-            <span class="mem-text">${esc(m.text)}${m.detail ? `<em class="mem-detail">→ ${esc(m.detail)}</em>` : ''}</span>
+            <span class="mem-text">${esc(m.text)}${m.detail ? `<em class="mem-detail">→ ${esc(m.detail)}</em>` : ''}
+              ${m.conflict ? `<span class="tag amber mem-flag">待复核：与旧说法冲突</span>` : ''}
+              <details class="mem-ev"><summary>证据 ×${ev}${m.updatedAt ? ` · ${fmtDate(m.updatedAt)}` : ''}</summary>
+                <ul class="mem-ev-list">
+                  ${traces.length ? traces.map((t) => `<li><span class="muted">${fmtDate(t.createdAt)} · ${traceKindLabel(t.kind)}</span>${t.quote ? `「${esc(t.quote)}」` : ''}${t.detail ? ` → ${esc(t.detail)}` : ''}</li>`).join('') : '<li class="muted">早期记录：还没拆分原始证据</li>'}
+                </ul>
+              </details>
+            </span>
             <button type="button" class="kp-x" data-del-mem="${esc(m.id)}" title="忘掉这条">${icon('x')}</button>
           </div>`;
         }).join('')}
@@ -120,6 +149,7 @@ function pipelineHTML(unit) {
   const unitCards = state.cards.filter((c) => c.unitId === unit.id).length;
   const reviewDone = unitCards > 0 && st.dueUnit === 0;
   const dueAll = dueCards().length;
+  const mats = unitMaterials(unit);
 
   return `
     <div class="pipeline">
@@ -148,6 +178,24 @@ function pipelineHTML(unit) {
             <summary>上课时顺手记要点 ${cueCount ? `（已记 ${cueCount} 条）` : ''}</summary>
             <textarea class="textarea" data-notes placeholder="每行一条，写给自己看就行：&#10;1. 第二定律说的是过程的方向性&#10;2. 克劳修斯表述、开尔文表述&#10;3. 熵增原理只对孤立系统成立">${esc(notes)}</textarea>
             <div style="font-size:12px;color:var(--muted);margin-top:6px">这些要点会出现在出题依据和录制棚的提示卡里。</div>
+          </details>
+          <details class="step-question" data-materials>
+            <summary>课程资料 · 知识库 ${mats.length ? `（已挂 ${mats.length} 份）` : ''}</summary>
+            <div class="mat-add">
+              <input class="input" data-mat-title maxlength="60" placeholder="资料标题（可选），例如：第 3 章讲义 / 课堂总结" autocomplete="off">
+              <textarea class="textarea" data-mat-text placeholder="粘贴讲义、课件要点或任何要当作依据的文字；出题时会按相关度检索并在解析里标出处 [K#]。"></textarea>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                <span class="muted" style="font-size:12px">最多 3 万字一份，只存在本机</span>
+                <button class="btn soft sm" type="button" data-add-mat>${icon('plus')} 存进知识库</button>
+              </div>
+            </div>
+            ${mats.length ? `<div class="mat-list">
+              ${mats.map((mat) => `<div class="mat-item">
+                <span class="mat-title">${icon('bookOpen')} ${esc(mat.title)}</span>
+                <span class="mat-snip">${esc(snip(mat.text.replace(/\s+/g, ' '), 54))}</span>
+                <button class="kp-x" type="button" data-del-mat="${esc(mat.id)}" title="移除这份资料">${icon('x')}</button>
+              </div>`).join('')}
+            </div>` : ''}
           </details>
         </div>
       </section>
@@ -242,6 +290,7 @@ function unitRowHTML(u, isCurrent) {
 }
 
 export async function render(page) {
+  synthesizeProfile();
   const unit = currentUnit();
   const units = state.units;
   const env = getEnv();
@@ -289,6 +338,8 @@ export async function render(page) {
             <div class="unit-meta">
               <span class="tag">${esc(unit.subject)}</span>
               <span class="muted" style="font-size:12.5px">创建于 ${fmtDate(unit.createdAt)}</span>
+              ${m.kpTotal ? `<span class="muted" style="font-size:12.5px">知识要点过门槛 ${m.kpMastered}/${m.kpTotal}</span>` : ''}
+              ${m.kpTotal && m.score >= 80 && !m.kpGatePassed ? `<span class="tag amber">门槛未过：压回在学</span>` : ''}
               ${unit.goal ? `<span class="muted" style="font-size:12.5px;flex-basis:100%;margin-top:2px">目标：${esc(unit.goal)}</span>` : ''}
             </div>
           </div>
@@ -340,6 +391,21 @@ export async function render(page) {
   page.querySelectorAll('[data-del-mem]').forEach((btn) => btn.addEventListener('click', () => {
     deleteMemory(btn.dataset.delMem);
     toast('已从记忆里移除');
+    ctx.rerender();
+  }));
+  // 课程资料：存进知识库 / 移除
+  page.querySelector('[data-add-mat]')?.addEventListener('click', () => {
+    const box = page.querySelector('[data-materials]');
+    const title = box?.querySelector('[data-mat-title]')?.value.trim() || '';
+    const text = box?.querySelector('[data-mat-text]')?.value.trim() || '';
+    if (text.length < 4) { toast('先把资料内容粘贴进来', 'err'); box?.querySelector('[data-mat-text]')?.focus(); return; }
+    addMaterial(cur.id, { title, text });
+    toast('已存进知识库，出题时会按相关度引用');
+    ctx.rerender();
+  });
+  page.querySelectorAll('[data-del-mat]').forEach((btn) => btn.addEventListener('click', () => {
+    removeMaterial(cur.id, btn.dataset.delMat);
+    toast('已移除这份资料');
     ctx.rerender();
   }));
   page.querySelector('[data-toggle-class]')?.addEventListener('click', () => {

@@ -1,7 +1,7 @@
 // 复习 · 间隔重复
 import {
   state, dueCards, gradeCard, previewInterval, GRADE_META, deleteCard, resolveWrong, deleteWrong,
-  getUnit, streak, overviewStats, unitMastery, setCurrentUnit,
+  getUnit, streak, overviewStats, unitMastery, setCurrentUnit, dueRetests,
 } from '../store.js';
 import { icon, esc, toast, dueText, relTime, confirmDialog, dayKey, clamp } from '../util.js';
 import { ctx } from '../ctx.js';
@@ -17,17 +17,17 @@ function masteredCount() {
 function masteryPathHTML() {
   const cols = [
     { key: 'todo', label: '未碰', hint: '还没有学习证据', items: [] },
-    { key: 'doing', label: '在学', hint: '有练习 / 讲解，还没到 80 分', items: [] },
-    { key: 'done', label: '已掌握', hint: '掌握度 ≥ 80', items: [] },
+    { key: 'doing', label: '在学', hint: '有练习 / 讲解，还没到 80 或要点没过门槛', items: [] },
+    { key: 'done', label: '已掌握', hint: '掌握度 ≥ 80 且知识要点全部过门槛', items: [] },
   ];
   for (const u of state.units) {
     const m = unitMastery(u);
-    const col = m.score <= 0 ? cols[0] : m.score >= 80 ? cols[2] : cols[1];
+    const col = m.level === '未开始' ? cols[0] : m.level === '已掌握' ? cols[2] : cols[1];
     col.items.push({ u, m });
   }
   return `
     <div class="card mp-card" data-mastery-path>
-      <div class="mp-head">${icon('award')} 掌握路径 <span class="mp-sub">三列看全局：没开始的 → 在学的 → 真正掌握的。点一下回到那个专题。</span></div>
+      <div class="mp-head">${icon('award')} 掌握路径 <span class="mp-sub">三列看全局：没开始的 → 在学的 → 真正过门槛的。点一下回到那个专题。</span></div>
       <div class="mp-grid">
         ${cols.map((c) => `
           <div class="mp-col ${c.key}">
@@ -36,9 +36,34 @@ function masteryPathHTML() {
               ${c.items.length ? c.items.map(({ u, m }) => `
                 <a class="mp-item" href="#/flow" data-go-unit="${esc(u.id)}">
                   <span class="mp-title">${esc(u.title)}</span>
-                  <span class="mp-score">${m.score}</span>
-                </a>`).join('') : `<div class="mp-empty">${!state.units.length ? '还没有专题' : c.key === 'todo' ? '都开始了' : c.key === 'doing' ? '暂无在学专题' : '还没到 80 分的专题'}</div>`}
+                  <span class="mp-score">${m.kpTotal ? `${m.kpMastered}/${m.kpTotal} 要点 · ` : ''}${m.score}</span>
+                </a>`).join('') : `<div class="mp-empty">${!state.units.length ? '还没有专题' : c.key === 'todo' ? '都开始了' : c.key === 'doing' ? '暂无在学专题' : '还没到 80 分且过门槛的专题'}</div>`}
             </div>
+          </div>`).join('')}
+      </div>
+    </div>`;
+}
+
+/** 12 小时保持测试到期提醒 */
+function retestHTML() {
+  const list = dueRetests();
+  if (!list.length) return '';
+  const byUnit = new Map();
+  for (const r of list) {
+    if (!byUnit.has(r.unit.id)) byUnit.set(r.unit.id, { unit: r.unit, kps: [] });
+    byUnit.get(r.unit.id).kps.push(r.kp);
+  }
+  return `
+    <div class="card retest-card" data-retest-list>
+      <div class="mp-head">${icon('clock')} 保持测试到期 <span class="mp-sub">${list.length} 个要点过门槛已满 12 小时——用偏难题复核一次：过了继续保持「已掌握」，没过压回「在学」。</span></div>
+      <div class="retest-rows">
+        ${Array.from(byUnit.values()).map(({ unit, kps }) => `
+          <div class="retest-row">
+            <div class="retest-main">
+              <b>${esc(unit.title)}</b>
+              <span class="muted">${kps.length} 个要点：${esc(kps.map((k) => `「${k.slice(0, 22)}${k.length > 22 ? '…' : ''}」`).join('、'))}</span>
+            </div>
+            <a class="btn accent sm" href="#/practice?unit=${esc(unit.id)}&retest=1">${icon('target')} 开始保持测试</a>
           </div>`).join('')}
       </div>
     </div>`;
@@ -119,7 +144,7 @@ function listsHTML() {
         <div class="card-row" data-wrong="${esc(w.id)}">
           <div class="cr-main">
             <div class="cr-front" style="${w.fixed ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(w.stem)}</div>
-            <div class="cr-back">你答：${esc(w.given || '未作答')}<br>正确：${esc(w.correct)}</div>
+            <div class="cr-back">${w.errorType ? `<span class="tag err-type">${esc(w.errorType)}</span> ` : ''}你答：${esc(w.given || '未作答')}<br>正确：${esc(w.correct)}</div>
           </div>
           <div class="cr-side">
             ${w.fixed ? '<span class="tag jade">已订正</span>' : `<button class="icon-x" type="button" data-fix title="标记已订正">${icon('check')}</button>`}
@@ -245,6 +270,7 @@ export async function render(page) {
     </div>
     <div class="rev-summary" id="rev-summary">${summaryHTML()}</div>
     <div id="mp-area">${masteryPathHTML()}</div>
+    ${retestHTML()}
     <div id="flash-area"></div>
     <div class="lists-grid" id="rev-lists">${listsHTML()}</div>`;
 

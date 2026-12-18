@@ -1,7 +1,7 @@
 // 录制棚 · 讲回去：摄像头录制 + 实时转写 + 导入已录好的视频/录音 + 手写笔记识别 + 交给 AI 学生
 import {
   state, currentUnit, getUnit, createUnit, saveReport, putVideo, addSeconds, log, setCurrentUnit,
-  updateUnit, setSetting, memoryPrompt,
+  updateUnit, setSetting, memoryPrompt, profilePrompt, kbSearch,
 } from '../store.js';
 import { askFeedback, aiReady, aiStatusText, ocrHandwriting } from '../ai.js';
 import { transcribeBlob, ASR_MODELS, DEFAULT_ASR_MODEL } from '../asr.js';
@@ -828,9 +828,13 @@ export async function render(page, params) {
     showAnalyzing();
     try {
       const studyNotes = [...(S.unit?.keypoints || []), S.notes].filter((x) => String(x || '').trim()).join('\n');
+      const uidNow = S.unitId || S.unit?.id || null;
+      const recallQuery = [S.topic, S.goal, ...(S.unit?.keypoints || [])].join(' ');
       const fb = await askFeedback({
         topic: S.topic || '自由讲解', subject: S.subject, goal: S.goal, notes: studyNotes,
-        memory: memoryPrompt(S.unitId || S.unit?.id),
+        memory: memoryPrompt(uidNow, recallQuery),
+        profile: profilePrompt(uidNow),
+        kb: S.unit ? kbSearch(S.unit, recallQuery, 3).map((h) => h.chunk) : [],
         persona: S.persona, intensity: S.intensity, durationSec: S.durationSec, transcript: text,
       });
       const unitId = ensureUnit();

@@ -175,6 +175,12 @@ function transcriptBlock(p) {
   if (Array.isArray(p.memory) && p.memory.length) {
     meta.push(`AI 学生记得你之前在这里的薄弱点（不用特意点破，讲的时候留意）：\n${p.memory.map((m) => `- ${m}`).join('\n')}`);
   }
+  if (Array.isArray(p.profile) && p.profile.length) {
+    meta.push(`长期学习档案（L3 综合，供参考）：\n${p.profile.map((m) => `- ${m}`).join('\n')}`);
+  }
+  if (Array.isArray(p.kb) && p.kb.length) {
+    meta.push(`参考出处（复盘时可在对应反馈里标注 [K#]）：\n${p.kb.map((k) => `[${k.id}]（${k.src}）${k.text}`).join('\n')}`);
+  }
   meta.push(`讲解时长：约 ${Math.round(p.durationSec || 0)} 秒`);
   return `${meta.join('\n')}\n\n【讲稿转写（可能有语音识别错字，按同音理解）】\n${p.transcript}`;
 }
@@ -253,21 +259,33 @@ export async function gradeAnswer({ question, reference, answer, topic, why }) {
   };
 }
 
-/** 任务三：出题 */
-export async function genQuiz({ topic, subject, notes, weak, count = 5, difficulty = 'standard' }) {
-  const diffText = difficulty === 'easy' ? '偏基础，以概念辨析为主' : difficulty === 'hard' ? '偏难，要有综合应用和推理' : '难度适中，概念理解与简单应用并重';
+/** 任务三：出题（支持自适应难度 / 知识点映射 / 真实误区干扰项 / 24h 冷却 / 保持测试） */
+export async function genQuiz({
+  topic, subject, notes, kb = [], weak = [], memory = [], profile = [], avoid = [],
+  keypoints = [], count = 5, difficulty = 'standard', plan = [], retest = [],
+}) {
+  const auto = difficulty === 'adaptive';
+  const diffText = retest && retest.length
+    ? '保持测试：全部出偏难的题（综合应用、边界条件、反例），用来验证已经过门槛的知识点是否还记得'
+    : auto
+      ? '自适应难度：参考下面的「知识点难度计划」为每个要点升降难度（未考过→适中；分数偏低→基础；≥75 或已过门槛→偏难）'
+      : difficulty === 'easy' ? '偏基础，以概念辨析为主' : difficulty === 'hard' ? '偏难，要有综合应用和推理' : '难度适中，概念理解与简单应用并重';
   const messages = [
     {
       role: 'system',
       content: `你是一位经验丰富的出题老师，正在为一名大学生出练习题，检验他是否真正理解了某个主题。
-请严格输出 JSON：{ "questions": [ { "type": "choice" 或 "short", "stem": "题干", "options": ["A项","B项","C项","D项"], "answer": 1, "explanation": "解析（为什么选它、其他项错在哪）", "tag": "概念|计算|应用|辨析", "points": 20, "answer": "简答题参考答案", "keyPoints": ["要点1","要点2","要点3"] } ] }
+请严格输出 JSON：{ "questions": [ { "type": "choice" 或 "short", "stem": "题干", "options": ["A项","B项","C项","D项"], "answer": 1, "explanation": "解析（为什么选它、其他项错在哪）", "tag": "概念|计算|应用|辨析", "points": 20, "difficulty": "基础"|"进阶"|"挑战", "kp": "本题考查的知识条目原文", "answer": "简答题参考答案", "keyPoints": ["要点1","要点2","要点3"] } ] }
 
 规则：
 - 一共恰好 ${count} 题，其中选择题约占 60%（四舍五入），其余为简答题；${diffText}。
-- type 为 "choice" 时：必须给 4 个 options 和整数 answer（正确选项下标 0~3），不要给 keyPoints；干扰项要像真的、有迷惑性，不要明显凑数。
+- difficulty 逐题标注：基础 / 进阶 / 挑战，必须与上面的难度要求一致。
+- kp：如果给了「知识清单」，每题必须挑一条最对应的条目，并把该条目原文一字不改地填进 kp；对不上就给空字符串。
+- type 为 "choice" 时：必须给 4 个 options 和整数 answer（正确选项下标 0~3），不要给 keyPoints；干扰项要像真的、有迷惑性，不要明显凑数。如果给了「AI 学生记住的误区 / 常见错误」，优先把它们改写成错误选项或常见错解，让错误选项对应真实错误。
 - type 为 "short" 时：不要给 options 和 answer 下标，要给字符串 answer（参考答案 80~180 字）和 keyPoints（3~4 个得分要点关键词组）。
 - 每题给 points（总分按 100 分配并大致均衡）与 tag；每题都要有 explanation。
-- 题目要考察理解与应用，不要直接照抄笔记原句，不要出偏题怪题；如果提供了“薄弱点”，至少一半的题要针对这些点。
+- 题目要考察理解与应用，不要直接照抄笔记原句，不要出偏题怪题；如果提供了“薄弱点”或“长期学习档案”，至少一半的题要针对这些点。
+- 如果给了「最近 24 小时出过的题」，本次不要出相同或几乎相同的题（同题冷却）。
+- 如果给了「参考资料」，可把用到的资料编号写进 explanation（如「见 [K2]」），但不要编造资料里没有的内容。
 - stem 要完整、自洽、无歧义，用中文。
 只输出 JSON 对象，不要输出其他文字。`,
     },
@@ -277,19 +295,34 @@ export async function genQuiz({ topic, subject, notes, weak, count = 5, difficul
         `学科：${subject || '（未注明）'}`,
         `主题：${topic}`,
         notes ? `学习笔记/要点：\n${notes}` : '',
+        keypoints && keypoints.length ? `知识清单（kp 必须从这些原文里选）：\n${keypoints.map((k, i) => `${i + 1}. ${k}`).join('\n')}` : '',
+        plan && plan.length ? `知识点难度计划（每个要点都要覆盖到）：\n${plan.map((p) => `- ${p.kp} → ${DIFF_LABEL_TEXT[p.difficulty] || '适中'}（${p.why || ''}）`).join('\n')}` : '',
+        retest && retest.length ? `保持测试目标（只能考这些已经过门槛的要点）：\n${retest.map((k, i) => `${i + 1}. ${k}`).join('\n')}` : '',
         weak && weak.length ? `需要重点检验的薄弱点：\n${weak.map((w, i) => `${i + 1}. ${w}`).join('\n')}` : '',
+        memory && memory.length ? `AI 学生记住的误区 / 易错点（用来设计干扰项）：\n${memory.map((m) => `- ${m}`).join('\n')}` : '',
+        profile && profile.length ? `长期学习档案（L3 综合）：\n${profile.map((m) => `- ${m}`).join('\n')}` : '',
+        avoid && avoid.length ? `最近 24 小时出过的题（不要重复）：\n${avoid.map((s) => `- ${s}`).join('\n')}` : '',
+        kb && kb.length ? `参考资料：\n${kb.map((k) => `[${k.id}]（${k.src}）${k.text}`).join('\n')}` : '',
         `题量：${count}，难度：${diffText}`,
       ].filter(Boolean).join('\n\n'),
     },
   ];
-  const raw = parseJson(await chat(messages, { temperature: 0.7, maxTokens: 3200 }));
+  const raw = parseJson(await chat(messages, { temperature: 0.7, maxTokens: 3400 }));
   const list = Array.isArray(raw.questions) ? raw.questions : [];
   const items = [];
   for (const q of list) {
     if (!q || !q.stem) continue;
     const type = q.type === 'short' ? 'short' : 'choice';
+    let kp = String(q.kp || '').trim();
+    if (kp && keypoints.length) {
+      kp = keypoints.find((k) => k === kp) || keypoints.find((k) => kp.includes(k) || k.includes(kp)) || '';
+    } else {
+      kp = '';
+    }
+    const diffRaw = String(q.difficulty || '').trim();
+    const difficulty = /挑战|难|hard/i.test(diffRaw) ? 'hard' : /基础|易|easy/i.test(diffRaw) ? 'easy' : 'medium';
     const item = {
-      id: uid('q'), type, stem: String(q.stem).trim(),
+      id: uid('q'), type, stem: String(q.stem).trim(), kp, difficulty,
       explanation: String(q.explanation || '').trim(),
       tag: String(q.tag || (type === 'short' ? '简答' : '概念')).trim(),
       points: Number(q.points) > 0 ? Math.round(Number(q.points)) : Math.round(100 / Math.max(list.length, 1)),
@@ -311,6 +344,8 @@ export async function genQuiz({ topic, subject, notes, weak, count = 5, difficul
   items.forEach((it) => { it.points = Math.max(1, Math.round((it.points / total) * 100)); });
   return items;
 }
+
+const DIFF_LABEL_TEXT = { easy: '基础', medium: '进阶', hard: '挑战' };
 
 /** 任务四：批量批改简答题 */
 export async function gradeQuiz({ items, answers, topic }) {

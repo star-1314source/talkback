@@ -2,10 +2,12 @@
 import {
   state, load, saveNow, setSetting, deleteUnit, deleteReport, getUnit, setCurrentUnit,
   unitStage, unitMastery, overviewStats, exportBackup, importBackup, resetAll, streak,
+  synthesizeProfile, memoryTraces, kbStats, exportAnki, reviewSchedule, setProfileNote,
+  deleteMemory, resolveMemoryConflict, MEMORY_KINDS,
 } from '../store.js';
 import { getEnv, initEnv, setDirectKey, aiStatusText } from '../ai.js';
 import {
-  icon, esc, toast, confirmDialog, ring, fmtDate, fmtDur, fmtClock, download, dayKey, relTime,
+  icon, esc, toast, confirmDialog, ring, fmtDate, fmtDur, fmtClock, download, dayKey, relTime, snip,
   PERSONAS, INTENSITIES, SUBJECTS,
 } from '../util.js';
 import { ctx } from '../ctx.js';
@@ -68,6 +70,110 @@ function trendHTML() {
       <div class="muted" style="font-size:12.5px;margin-bottom:8px">${pts.length ? `最近 ${pts.length} 次讲解 · 平均 ${Math.round(pts.reduce((a, r) => a + r.score, 0) / pts.length)} 分` : '还没有讲解记录'}</div>
       ${pts.length ? `<svg class="trend-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="讲解得分走势">${svg}</svg>`
         : `<div class="empty" style="padding:26px 10px">${icon('sparkle')}讲完第一次，这里就会画出你的第一条曲线。</div>`}
+    </div>`;
+}
+
+function scheduleHTML() {
+  const days = reviewSchedule(7);
+  const max = Math.max(1, ...days.map((d) => d.count));
+  return `
+    <div class="card ana-card">
+      <h3>${icon('calendar')} 复习排期 · 未来 7 天</h3>
+      <div class="sched">
+        ${days.map((d) => `
+          <div class="sched-col" title="${d.label} · ${d.count} 张">
+            <span class="sched-n">${d.count || ''}</span>
+            <div class="sched-bar-wrap"><i style="height:${Math.round((d.count / max) * 100)}%"></i></div>
+            <span class="sched-l">${d.label}</span>
+          </div>`).join('')}
+      </div>
+      <div class="ana-foot">
+        <span class="muted">共 ${state.cards.length} 张卡片 · 今日到期 ${days[0].count} 张 · 保持测试到期 ${state.units.reduce((a, u) => a + unitStage(u).retestDue, 0)} 个要点</span>
+        <button class="btn soft sm" type="button" data-anki>${icon('download')} 导出 Anki 卡片</button>
+      </div>
+    </div>`;
+}
+
+function kbHTML() {
+  const stats = state.units.map((u) => kbStats(u));
+  const chunks = stats.reduce((a, s) => a + s.chunks, 0);
+  const kp = stats.reduce((a, s) => a + s.kp, 0);
+  const mats = stats.reduce((a, s) => a + s.materials, 0);
+  const q = state.kbMetrics?.queries || 0;
+  const hit = q ? Math.round(((state.kbMetrics.hits || 0) / q) * 100) : null;
+  return `
+    <div class="card ana-card">
+      <h3>${icon('bookOpen')} 知识库与引用</h3>
+      <div class="ana-nums">
+        <div><b>${chunks}</b><span>可检索片段</span></div>
+        <div><b>${kp}</b><span>知识清单条目</span></div>
+        <div><b>${mats}</b><span>挂载资料</span></div>
+        <div><b>${q}</b><span>检索次数${hit == null ? '' : ` · 命中 ${hit}%`}</span></div>
+      </div>
+      <div class="muted" style="font-size:12.5px;line-height:1.7">出题时按关键词检索最相关的片段（最多 18 段）进提示词；每题解析会本地匹配并标出处 <b>[K#]</b>，可回到专题页对照原文。检索仍是单关键词后端，不是向量数据库。</div>
+    </div>`;
+}
+
+const LOG_LABEL = {
+  unit: '开专题', class: '标记上完课', 'class-open': '打开课堂', 'import-class': '收进知识清单',
+  material: '挂资料', quiz: '写题', talk: '讲回去', review: '复习卡片', retest: '保持测试', correction: '错题订正',
+};
+
+function logsHTML() {
+  const logs = (state.logs || []).slice(0, 18);
+  return `
+    <div class="card ana-card logs-card">
+      <h3>${icon('list')} 学习日志 <span class="count">${state.logs.length}</span></h3>
+      ${logs.length ? `<div class="log-list">${logs.map((l) => {
+        const u = l.unitId ? getUnit(l.unitId) : null;
+        const meta = l.meta || {};
+        const extra = typeof meta.score === 'number' ? `${meta.score} 分`
+          : meta.n ? `${meta.n} 条` : typeof meta.g === 'number' ? `评分 ${meta.g}` : (meta.kp ? snip(meta.kp, 18) : '');
+        return `<div class="log-row"><span class="log-dot"></span><span class="log-t">${relTime(l.t)}</span><span class="log-type">${esc(LOG_LABEL[l.type] || l.type)}</span><span class="log-main">${esc(u ? u.title : '')}${extra ? ` · ${esc(extra)}` : ''}</span></div>`;
+      }).join('')}</div>` : `<div class="mem-empty">还没有记录。</div>`}
+    </div>`;
+}
+
+function memoryPanelHTML() {
+  const p = synthesizeProfile();
+  const mem = state.memory || [];
+  const traces = state.traces || [];
+  const subs = Object.entries(p.subjects || {});
+  return `
+    <div class="card mem3-card" data-mem3>
+      <div class="mem3-head">${icon('brain')} 三层可审计记忆 <span class="muted">L1 原始证据 ${traces.length} 条 → L2 事实 ${mem.length} 条 → L3 综合档案</span></div>
+      <div class="mem3-l3">
+        <div class="mem3-sub">${icon('layers')} L3 · 综合档案 <span class="muted">由 L2 确定性合成，不花 token，可读可改</span></div>
+        ${subs.length ? `<div class="mem3-chips">${subs.map(([name, s]) => `<span class="mem3-chip"><b>${esc(name)}</b> ${s.units} 个专题 · 已掌握 ${s.mastered} · 要点 ${s.kpMastered}/${s.kpTotal} · 均分 ${s.avg}</span>`).join('')}</div>` : '<div class="mem-empty">还没有学科数据。</div>'}
+        ${p.bridges && p.bridges.length ? `<div class="mem3-bridges"><div class="muted" style="font-size:12px;margin:8px 0 4px">跨专题关联（${p.bridges.length}）</div>${p.bridges.slice(0, 6).map((b) => `<div class="bridge-row"><span class="tag ${b.kind === 'weak' ? 'amber' : 'jade'}">${b.kind === 'weak' ? '同类薄弱' : '概念相连'}</span><span>${esc(b.unitA)}「${esc(snip(b.a, 26))}」 ↔ ${esc(b.unitB)}「${esc(snip(b.b, 26))}」</span></div>`).join('')}</div>` : ''}
+        <div class="pref-box">
+          <label class="muted" for="pref-note">明确偏好（会写进每次出题 / 讲评的提示词）</label>
+          <div class="pref-row">
+            <input class="input" id="pref-note" maxlength="300" value="${esc(p.note || '')}" placeholder="例如：例子多用物理直觉，少用抽象公式；简答题答要点即可" autocomplete="off">
+            <button class="btn soft sm" type="button" data-save-pref>${icon('check')} 保存偏好</button>
+          </div>
+        </div>
+      </div>
+      <div class="mem3-l2">
+        <div class="mem3-sub">${icon('list')} L2 · 事实（${mem.length}） <span class="muted">语义去重合并证据；冲突标「待复核」，由你决定采纳哪条</span></div>
+        ${mem.length ? `<div class="mem3-list">${mem.map((m) => {
+          const k = MEMORY_KINDS[m.kind] || MEMORY_KINDS.gap;
+          const u = m.unitId ? getUnit(m.unitId) : null;
+          const ts = memoryTraces(m);
+          return `<div class="mem3-item">
+            <div class="mem3-main">
+              <span class="tag ${k.tag}">${k.label}</span>
+              ${u ? `<span class="mem3-unit">${esc(u.title)}</span>` : ''}
+              <span class="mem3-text">${esc(m.text)}${m.detail ? `<em class="mem-detail">→ ${esc(m.detail)}</em>` : ''}</span>
+              ${m.conflict ? `<div class="mem3-conflict">${icon('alert')} 与旧说法冲突：「${esc(snip(m.conflict.text, 40))}」（${esc(snip(m.conflict.detail || '无纠正', 40))}）<button class="btn ghost sm" type="button" data-resolve="${esc(m.id)}">采纳新说法</button></div>` : ''}
+              <details class="mem-ev"><summary>证据链 ×${m.evidence || (m.traceIds && m.traceIds.length) || 1}</summary>
+                <ul class="mem-ev-list">${ts.length ? ts.map((t) => `<li><span class="muted">${fmtDate(t.createdAt)} · ${esc(t.kind)}</span>${t.quote ? `「${esc(t.quote)}」` : ''}${t.text ? ` ${esc(snip(t.text, 60))}` : ''}${t.detail ? ` → ${esc(t.detail)}` : ''}</li>`).join('') : '<li class="muted">早期记录：未拆分原始证据</li>'}</ul>
+              </details>
+            </div>
+            <button class="kp-x" type="button" data-del-mem3="${esc(m.id)}" title="忘掉这条">${icon('x')}</button>
+          </div>`;
+        }).join('')}</div>` : `<div class="mem-empty">还没有记忆：讲完一遍课、做完一组题，盲点与误区会自动沉淀到这里。</div>`}
+      </div>
     </div>`;
 }
 
@@ -205,6 +311,16 @@ export async function render(page, params = {}) {
       </div>`;
     }).join('')}</div>` : `<div class="card panel"><div class="empty">${icon('flow')}还没有专题。<a href="#/flow" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px">去「今天」开一个</a>。</div></div>`}
 
+    <div class="sec-head"><h2>学习分析</h2></div>
+    <div class="two-col">
+      ${scheduleHTML()}
+      ${kbHTML()}
+    </div>
+    ${logsHTML()}
+
+    <div class="sec-head"><h2>${icon('brain')} 分层记忆</h2></div>
+    ${memoryPanelHTML()}
+
     ${settingsHTML()}
 
     <div class="sec-head"><h2>${icon('shield')} 数据与隐私</h2></div>
@@ -253,6 +369,25 @@ export async function render(page, params = {}) {
     download(`讲回去_备份_${dayKey()}.json`, exportBackup(), 'application/json;charset=utf-8');
     toast('备份已导出');
   };
+  page.querySelector('[data-anki]')?.addEventListener('click', () => {
+    if (!state.cards.length) { toast('还没有卡片可导出', 'err'); return; }
+    download(`讲回去_Anki卡片_${dayKey()}.txt`, exportAnki(), 'text/tab-separated-values;charset=utf-8');
+    toast(`已导出 ${state.cards.length} 张卡片，可直接导入 Anki`);
+  });
+  page.querySelector('[data-save-pref]')?.addEventListener('click', () => {
+    setProfileNote(page.querySelector('#pref-note')?.value || '');
+    toast('偏好已保存，会带进下一次出题和讲评');
+  });
+  page.querySelectorAll('[data-del-mem3]').forEach((b) => b.addEventListener('click', () => {
+    deleteMemory(b.dataset.delMem3);
+    toast('已忘掉这条记忆');
+    ctx.rerender();
+  }));
+  page.querySelectorAll('[data-resolve]').forEach((b) => b.addEventListener('click', () => {
+    resolveMemoryConflict(b.dataset.resolve);
+    toast('已采纳新说法，旧说法移出');
+    ctx.rerender();
+  }));
   page.querySelector('#btn-export')?.addEventListener('click', exportNow);
   page.querySelector('#btn-export2')?.addEventListener('click', exportNow);
   const fileInput = page.querySelector('#file-import');

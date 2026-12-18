@@ -1070,3 +1070,182 @@ kbd { font-family: var(--mono); font-size: 11.5px; border: 1px solid var(--line-
   .kp-list { columns: 1; }
   .mem-card { padding: 14px 14px 12px; }
 }
+
+/* ==========================================================================
+   v2.1 · DeepTutor 学习机制补齐：知识点掌握 / 知识库引用 / 分层记忆 / 分析
+   ========================================================================== */
+
+/* ---- 知识清单：每个要点的掌握徽标 ---- */
+.kp-item { align-items: flex-start; }
+.kp-text { flex: 1; min-width: 0; }
+.kp-mastery {
+  flex: none; display: inline-flex; align-items: center; gap: 3px;
+  font-family: var(--mono); font-size: 11px; line-height: 1;
+  padding: 4px 7px; border-radius: 999px; border: 1px solid var(--line);
+  color: var(--muted); background: var(--paper-2); margin-top: 1px; white-space: nowrap;
+}
+.kp-mastery .ico { width: 11px; height: 11px; }
+.kp-mastery.doing { color: var(--amber); border-color: var(--amber); background: var(--amber-soft); }
+.kp-mastery.done { color: var(--jade); border-color: var(--jade); background: var(--jade-soft); }
+
+/* ---- 课程资料（知识库） ---- */
+.mat-add { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.mat-add .textarea { min-height: 96px; }
+.mat-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.mat-item {
+  display: flex; align-items: center; gap: 8px; padding: 7px 10px; flex-wrap: wrap;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--paper-2); font-size: 12.5px;
+}
+.mat-title { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: var(--ink); flex: none; }
+.mat-title .ico { width: 14px; height: 14px; color: var(--muted); }
+.mat-snip { flex: 1; min-width: 120px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- 记忆证据链 ---- */
+.mem-ev { margin-top: 4px; }
+.mem-ev > summary {
+  cursor: pointer; font-size: 11.5px; color: var(--muted); font-family: var(--mono);
+  list-style: none; display: inline-flex; align-items: center; gap: 4px;
+}
+.mem-ev > summary::-webkit-details-marker { display: none; }
+.mem-ev > summary::before { content: '▸'; font-size: 10px; }
+.mem-ev[open] > summary::before { content: '▾'; }
+.mem-ev-list { margin: 5px 0 0; padding: 0 0 0 16px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--ink-2); line-height: 1.6; }
+.mem-ev-list li { word-break: break-word; }
+.mem-flag { margin-left: 6px; font-size: 10.5px; height: 19px; padding: 0 6px; vertical-align: middle; }
+
+/* ---- 写题：自适应难度计划 ---- */
+.practice-setup { grid-template-columns: minmax(180px, 1.6fr) repeat(3, minmax(96px, 0.8fr)) auto; }
+.plan-card { padding: 14px 18px; margin: 0 0 18px; }
+.plan-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-family: var(--serif); font-size: 15px; font-weight: 700; margin-bottom: 8px; }
+.plan-head > .ico { width: 16px; height: 16px; color: var(--accent); }
+.plan-head .muted { font-family: var(--sans); font-weight: 400; font-size: 12px; }
+.plan-list { display: flex; flex-direction: column; gap: 5px; }
+.plan-item { display: flex; align-items: center; gap: 8px; font-size: 12.5px; padding: 5px 8px; border-radius: 7px; background: var(--paper-2); }
+.plan-kp { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.plan-state { flex: none; font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.quiz-diff {
+  flex: none; font-family: var(--mono); font-size: 10.5px; line-height: 1;
+  padding: 4px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); background: var(--paper-2);
+}
+.quiz-diff.d-easy { color: var(--jade); border-color: var(--jade); background: var(--jade-soft); }
+.quiz-diff.d-medium { color: var(--amber); border-color: var(--amber); background: var(--amber-soft); }
+.quiz-diff.d-hard { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.quiz-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+/* ---- 结果页：知识点掌握变化 / 引用 / 订正 ---- */
+.kp-change { padding: 16px 20px 12px; margin-bottom: 18px; }
+.kpc-head { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; font-family: var(--serif); font-size: 16px; font-weight: 700; margin-bottom: 10px; }
+.kpc-head > .ico { width: 17px; height: 17px; color: var(--accent); align-self: center; }
+.kpc-head .muted { font-family: var(--sans); font-weight: 400; font-size: 11.5px; line-height: 1.6; }
+.kpc-list { display: flex; flex-direction: column; gap: 6px; }
+.kpc-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 9px; background: var(--paper-2); border: 1px solid var(--line); }
+.kpc-main { min-width: 0; flex: 1; }
+.kpc-kp { font-size: 13px; color: var(--ink); line-height: 1.55; word-break: break-word; }
+.kpc-meta { font-size: 11.5px; color: var(--muted); margin-top: 2px; font-family: var(--mono); line-height: 1.6; }
+.rev-cite, .rev-kp {
+  margin-top: 8px; padding: 7px 10px; border-radius: 8px; font-size: 12.5px; line-height: 1.65;
+  background: var(--paper-2); border: 1px dashed var(--line); color: var(--ink-2); word-break: break-word;
+}
+.rev-cite { display: flex; align-items: flex-start; gap: 6px; flex-wrap: wrap; }
+.rev-cite .ico, .rev-kp .ico { width: 14px; height: 14px; flex: none; margin-top: 2px; color: var(--muted); }
+.rev-cite b { font-family: var(--mono); font-size: 12px; color: var(--accent); }
+.corr-box {
+  margin-top: 10px; padding: 11px 12px; border-radius: 10px;
+  border: 1px solid var(--line-2); background: var(--paper-2);
+}
+.corr-box.done { background: var(--jade-soft); border-color: transparent; color: var(--jade); font-size: 13px; }
+.corr-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; font-weight: 600; color: var(--ink); }
+.corr-head > .ico { width: 15px; height: 15px; color: var(--accent); }
+.corr-box.done .corr-head > .ico { color: var(--jade); }
+.corr-head span { font-weight: 400; font-size: 12px; color: var(--muted); }
+.corr-opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.corr-opt {
+  border: 1px solid var(--line-2); background: var(--paper); color: var(--ink-2);
+  border-radius: 8px; padding: 6px 10px; font-size: 12.5px; line-height: 1.45; text-align: left; cursor: pointer;
+}
+.corr-opt:hover { border-color: var(--ink-2); color: var(--ink); }
+.corr-ta { width: 100%; min-height: 78px; margin-top: 8px; font-size: 13px; }
+.corr-fb { margin-top: 7px; font-size: 12.5px; color: var(--accent); line-height: 1.6; min-height: 1em; }
+
+/* ---- 保持测试 ---- */
+.retest-banner {
+  display: flex; align-items: flex-start; gap: 8px; padding: 11px 15px; margin-bottom: 16px;
+  font-size: 13px; line-height: 1.7; color: var(--ink-2);
+  border-left: 3px solid var(--accent); background: var(--accent-soft);
+}
+.retest-banner .ico { width: 16px; height: 16px; flex: none; margin-top: 2px; color: var(--accent); }
+.retest-card { padding: 16px 20px 14px; margin-bottom: 18px; }
+.retest-card .mp-head { margin-bottom: 8px; }
+.retest-rows { display: flex; flex-direction: column; gap: 8px; }
+.retest-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 9px 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--paper-2);
+}
+.retest-main { display: flex; flex-direction: column; gap: 2px; font-size: 13px; min-width: 0; flex: 1; }
+.retest-main .muted { font-size: 12px; line-height: 1.6; }
+.err-type { font-size: 10.5px; height: 19px; padding: 0 6px; margin-right: 4px; }
+
+/* ---- 档案：学习分析 ---- */
+.ana-card { padding: 16px 20px 14px; }
+.ana-card h3 { font-family: var(--serif); font-size: 16px; font-weight: 700; margin: 0 0 10px; display: flex; align-items: center; gap: 7px; }
+.ana-card h3 .ico { width: 17px; height: 17px; color: var(--muted); }
+.ana-card h3 .count { font-family: var(--mono); font-size: 11.5px; color: var(--muted); font-weight: 400; }
+.ana-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 10px; font-size: 12px; }
+.sched { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; align-items: end; height: 112px; padding-top: 4px; }
+.sched-col { display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }
+.sched-n { font-family: var(--mono); font-size: 11px; color: var(--ink-2); height: 14px; }
+.sched-bar-wrap { width: 100%; max-width: 26px; flex: 1; display: flex; align-items: flex-end; background: var(--paper-3); border-radius: 5px; overflow: hidden; }
+.sched-bar-wrap i { display: block; width: 100%; background: var(--accent); border-radius: 5px 5px 0 0; min-height: 0; }
+.sched-l { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+.ana-nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 10px; }
+.ana-nums > div { background: var(--paper-2); border: 1px solid var(--line); border-radius: 9px; padding: 9px 10px; display: flex; flex-direction: column; gap: 2px; }
+.ana-nums b { font-family: var(--serif); font-size: 22px; line-height: 1.1; font-weight: 700; }
+.ana-nums span { font-size: 11px; color: var(--muted); line-height: 1.4; }
+.logs-card { margin-bottom: 18px; }
+.log-list { display: flex; flex-direction: column; gap: 5px; max-height: 260px; overflow: auto; }
+.log-row { display: flex; align-items: baseline; gap: 8px; font-size: 12.5px; line-height: 1.6; padding: 3px 0; border-bottom: 1px dashed var(--line); }
+.log-row:last-child { border-bottom: 0; }
+.log-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--line-2); flex: none; align-self: center; }
+.log-t { flex: none; width: 72px; color: var(--muted); font-family: var(--mono); font-size: 11px; }
+.log-type { flex: none; color: var(--ink-2); font-weight: 600; }
+.log-main { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- 档案：三层记忆 ---- */
+.mem3-card { padding: 18px 20px 16px; margin-bottom: 18px; }
+.mem3-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font-family: var(--serif); font-size: 17px; font-weight: 700; margin-bottom: 12px; }
+.mem3-head > .ico { width: 18px; height: 18px; color: var(--accent); align-self: center; }
+.mem3-head .muted { font-family: var(--mono); font-weight: 400; font-size: 11.5px; color: var(--muted); }
+.mem3-l3, .mem3-l2 { border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; background: var(--paper-2); margin-bottom: 10px; }
+.mem3-sub { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.mem3-sub > .ico { width: 15px; height: 15px; color: var(--jade); align-self: center; }
+.mem3-sub .muted { font-weight: 400; font-size: 11.5px; }
+.mem3-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.mem3-chip { font-size: 12px; padding: 4px 8px; border-radius: 7px; background: var(--paper); border: 1px solid var(--line); color: var(--ink-2); }
+.mem3-chip b { color: var(--ink); margin-right: 3px; }
+.mem3-bridges { margin-top: 4px; }
+.bridge-row { display: flex; align-items: flex-start; gap: 6px; font-size: 12.5px; line-height: 1.65; color: var(--ink-2); padding: 3px 0; }
+.bridge-row .tag { flex: none; font-size: 10.5px; height: 19px; padding: 0 6px; margin-top: 1px; }
+.pref-box { margin-top: 10px; }
+.pref-box label { display: block; font-size: 12px; margin-bottom: 5px; }
+.pref-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pref-row .input { flex: 1; min-width: 200px; }
+.mem3-list { display: flex; flex-direction: column; gap: 7px; }
+.mem3-item { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 9px; background: var(--paper); border: 1px solid var(--line); }
+.mem3-main { flex: 1; min-width: 0; }
+.mem3-unit { font-size: 11.5px; color: var(--muted); margin: 0 6px; font-family: var(--mono); }
+.mem3-text { font-size: 13px; line-height: 1.65; color: var(--ink-2); word-break: break-word; }
+.mem3-conflict { margin-top: 6px; font-size: 12px; color: var(--amber); line-height: 1.6; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mem3-conflict > .ico { width: 14px; height: 14px; flex: none; }
+.mem3-conflict .btn { height: 24px; padding: 0 8px; font-size: 11.5px; }
+
+@media (max-width: 780px) {
+  .practice-setup { grid-template-columns: 1fr 1fr; }
+  .practice-setup .field:first-child { grid-column: 1 / -1; }
+  .practice-setup .btn { grid-column: 1 / -1; justify-content: center; }
+  .ana-nums { grid-template-columns: repeat(2, 1fr); }
+  .log-t { width: 58px; }
+  .kp-change, .mem3-card, .retest-card { padding: 14px 14px 12px; }
+  .plan-card { padding: 12px 14px; }
+  .pref-row .input { min-width: 0; width: 100%; }
+  .corr-opts { flex-direction: column; }
+}
