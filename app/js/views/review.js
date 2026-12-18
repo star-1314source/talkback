@@ -1,7 +1,7 @@
 // 复习 · 间隔重复
 import {
   state, dueCards, gradeCard, previewInterval, GRADE_META, deleteCard, resolveWrong, deleteWrong,
-  getUnit, streak, overviewStats,
+  getUnit, streak, overviewStats, unitMastery, setCurrentUnit,
 } from '../store.js';
 import { icon, esc, toast, dueText, relTime, confirmDialog, dayKey, clamp } from '../util.js';
 import { ctx } from '../ctx.js';
@@ -12,6 +12,36 @@ function findCard(id) { return state.cards.find((c) => c.id === id) || null; }
 
 function masteredCount() {
   return state.cards.filter((c) => (c.reps || 0) > 0 && (c.ease || 2.5) >= 2.6).length;
+}
+
+function masteryPathHTML() {
+  const cols = [
+    { key: 'todo', label: '未碰', hint: '还没有学习证据', items: [] },
+    { key: 'doing', label: '在学', hint: '有练习 / 讲解，还没到 80 分', items: [] },
+    { key: 'done', label: '已掌握', hint: '掌握度 ≥ 80', items: [] },
+  ];
+  for (const u of state.units) {
+    const m = unitMastery(u);
+    const col = m.score <= 0 ? cols[0] : m.score >= 80 ? cols[2] : cols[1];
+    col.items.push({ u, m });
+  }
+  return `
+    <div class="card mp-card" data-mastery-path>
+      <div class="mp-head">${icon('award')} 掌握路径 <span class="mp-sub">三列看全局：没开始的 → 在学的 → 真正掌握的。点一下回到那个专题。</span></div>
+      <div class="mp-grid">
+        ${cols.map((c) => `
+          <div class="mp-col ${c.key}">
+            <div class="mp-col-head"><b>${c.label}</b><span class="mp-n">${c.items.length}</span><span class="mp-hint">${c.hint}</span></div>
+            <div class="mp-items">
+              ${c.items.length ? c.items.map(({ u, m }) => `
+                <a class="mp-item" href="#/flow" data-go-unit="${esc(u.id)}">
+                  <span class="mp-title">${esc(u.title)}</span>
+                  <span class="mp-score">${m.score}</span>
+                </a>`).join('') : `<div class="mp-empty">${!state.units.length ? '还没有专题' : c.key === 'todo' ? '都开始了' : c.key === 'doing' ? '暂无在学专题' : '还没到 80 分的专题'}</div>`}
+            </div>
+          </div>`).join('')}
+      </div>
+    </div>`;
 }
 
 function summaryHTML() {
@@ -214,9 +244,15 @@ export async function render(page) {
       </div>
     </div>
     <div class="rev-summary" id="rev-summary">${summaryHTML()}</div>
+    <div id="mp-area">${masteryPathHTML()}</div>
     <div id="flash-area"></div>
     <div class="lists-grid" id="rev-lists">${listsHTML()}</div>`;
 
+  page.querySelectorAll('[data-go-unit]').forEach((a) => a.addEventListener('click', (e) => {
+    e.preventDefault();
+    setCurrentUnit(a.dataset.goUnit);
+    location.hash = '#/flow';
+  }));
   paintFlash();
   bindLists();
 

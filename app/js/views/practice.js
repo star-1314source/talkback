@@ -1,6 +1,6 @@
 // 写题 · 出题、作答、判分、错题入库
 import {
-  state, currentUnit, getUnit, setCurrentUnit, saveQuiz, getReport, getQuiz,
+  state, currentUnit, getUnit, setCurrentUnit, saveQuiz, getReport, getQuiz, memoryPrompt, studyText,
 } from '../store.js';
 import { genQuiz, gradeQuiz, aiReady } from '../ai.js';
 import {
@@ -24,10 +24,10 @@ function resetSession() {
 
 function collectWeak(unit, report) {
   if (!unit) return [];
+  const out = memoryPrompt(unit.id);
   const rep = report || (unit.reportIds.length ? getReport(unit.reportIds[0]) : null);
-  if (!rep || !rep.feedback) return [];
+  if (!rep || !rep.feedback) return out.slice(0, 5);
   const fb = rep.feedback;
-  const out = [];
   for (const g of fb.gaps || []) if (g.issue) out.push(snip(g.issue, 80));
   for (const e of fb.errors || []) if (e.problem) out.push(snip(e.problem, 80));
   for (const [i, a] of Object.entries(rep.answers || {})) {
@@ -86,7 +86,7 @@ function renderSetup() {
 
     ${weak.length ? `
     <div class="card panel" style="padding:16px 20px;margin-bottom:16px;border-left:3px solid var(--amber)">
-      <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px;margin-bottom:8px">${icon('target')} 本次重点检验 ${weak.length} 个薄弱点 <span class="muted" style="font-weight:400;font-size:12.5px">来自你上次的讲解反馈</span></div>
+      <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px;margin-bottom:8px">${icon('target')} 本次重点检验 ${weak.length} 个薄弱点 <span class="muted" style="font-weight:400;font-size:12.5px">来自 AI 学生记住的盲点与误区</span></div>
       <div style="display:flex;flex-direction:column;gap:6px;font-size:13.5px;color:var(--ink-2);line-height:1.65">
         ${weak.map((w, i) => `<div style="display:flex;gap:8px"><span class="mono muted" style="flex:none">${i + 1}.</span><span>${esc(w)}</span></div>`).join('')}
       </div>
@@ -116,7 +116,7 @@ function renderSetup() {
 
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
       <div class="muted" style="font-size:13px;line-height:1.7">
-        ${P.notes ? `出题依据：你的课堂笔记（${P.notes.split('\n').filter((s) => s.trim()).length} 条要点）+ 主题` : (unit ? '还没有记课堂笔记？没关系，AI 会直接按主题出题；回专题页可以补几条要点。' : '在「今天」建一个专题后，题目会自动挂到那个专题下。')}
+        ${P.notes ? `出题依据：知识清单与笔记（共 ${P.notes.split('\n').filter((s) => s.trim()).length} 条）+ 主题` : (unit ? '还没有知识清单？去「上课」把课堂收进来，或在专题页记几条要点；也可以直接按主题出题。' : '在「今天」建一个专题后，题目会自动挂到那个专题下。')}
       </div>
       <button class="btn ghost sm" id="btn-demo" type="button" title="不调用模型，用内置的热力学示例题组看看流程">${icon('fileText')} 用示例题组（离线）</button>
     </div>
@@ -401,8 +401,8 @@ export async function render(page, params) {
   P.unitId = unit?.id || null;
   P.topic = unit?.title || '';
   P.subject = unit?.subject || '';
-  P.notes = unit?.notes || '';
-  P.weak = params.weak ? collectWeak(unit) : [];
+  P.notes = studyText(unit);
+  P.weak = collectWeak(unit);
   P.count = 5; P.difficulty = 'standard';
   if (unit) setCurrentUnit(unit.id);
   renderSetup();

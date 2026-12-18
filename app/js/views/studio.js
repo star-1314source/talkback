@@ -1,7 +1,7 @@
 // 录制棚 · 讲回去：摄像头录制 + 实时转写 + 导入已录好的视频/录音 + 手写笔记识别 + 交给 AI 学生
 import {
   state, currentUnit, getUnit, createUnit, saveReport, putVideo, addSeconds, log, setCurrentUnit,
-  updateUnit, setSetting,
+  updateUnit, setSetting, memoryPrompt,
 } from '../store.js';
 import { askFeedback, aiReady, aiStatusText, ocrHandwriting } from '../ai.js';
 import { transcribeBlob, ASR_MODELS, DEFAULT_ASR_MODEL } from '../asr.js';
@@ -93,7 +93,14 @@ export async function render(page, params) {
 
   /** 开讲前的提示卡内容（笔记变化后可以原地重绘） */
   const cueCardInner = () => {
-    const notesLines = S.notes.split('\n').map((s) => s.trim().replace(/^\d+[.、)]\s*/, '')).filter(Boolean);
+    const lines = [];
+    const push = (s) => {
+      const t = String(s || '').trim().replace(/^\s*(?:[-*•·]|\d+[.、)）])\s*/, '');
+      if (t.length >= 2 && !lines.includes(t)) lines.push(t);
+    };
+    for (const k of S.unit?.keypoints || []) push(k);
+    for (const l of S.notes.split('\n')) push(l);
+    const notesLines = lines.slice(0, 14);
     return `
       <div class="cue-head">
         <h3>${icon('lightbulb')} 开讲前看一眼</h3>
@@ -104,7 +111,7 @@ export async function render(page, params) {
         <div class="cue-list" id="cue-list">
           ${notesLines.map((l, i) => `<label class="cue ${S.checked.has(i) ? 'checked' : ''}" data-cue="${i}"><input type="checkbox" ${S.checked.has(i) ? 'checked' : ''}><span>${esc(snip(l, 130))}</span></label>`).join('')}
         </div>
-        <div class="muted" style="font-size:12px;margin-top:8px">每讲清楚一条就勾掉一条；这些是你上课时记的要点。</div>` : `
+        <div class="muted" style="font-size:12px;margin-top:8px">每讲清楚一条就勾掉一条；这些是这节课的<b style="color:var(--ink-2)">知识清单</b>和你上课记的要点。</div>` : `
         <ul class="cue-tips">
           <li>开头先说一句：“今天我要讲清楚三件事——……”</li>
           <li>每讲一个概念，就举一个自己的例子，别念定义。</li>
@@ -820,8 +827,10 @@ export async function render(page, params) {
 
     showAnalyzing();
     try {
+      const studyNotes = [...(S.unit?.keypoints || []), S.notes].filter((x) => String(x || '').trim()).join('\n');
       const fb = await askFeedback({
-        topic: S.topic || '自由讲解', subject: S.subject, goal: S.goal, notes: S.notes,
+        topic: S.topic || '自由讲解', subject: S.subject, goal: S.goal, notes: studyNotes,
+        memory: memoryPrompt(S.unitId || S.unit?.id),
         persona: S.persona, intensity: S.intensity, durationSec: S.durationSec, transcript: text,
       });
       const unitId = ensureUnit();

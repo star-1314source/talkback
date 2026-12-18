@@ -4,6 +4,7 @@ import { initEnv } from './ai.js';
 import { icon, $, esc, modal, toast } from './util.js';
 import { ctx } from './ctx.js';
 import * as flow from './views/flow.js';
+import * as classroom from './views/classroom.js';
 import * as studio from './views/studio.js';
 import * as report from './views/report.js';
 import * as practice from './views/practice.js';
@@ -12,14 +13,16 @@ import * as archive from './views/archive.js';
 
 const NAV = [
   { key: 'flow', label: '今天', icon: 'flow', href: '#/flow' },
-  { key: 'studio', label: '讲回去', icon: 'studio', href: '#/studio' },
+  { key: 'classroom', label: '上课', icon: 'chalkboard', href: '#/classroom' },
   { key: 'practice', label: '写题', icon: 'practice', href: '#/practice' },
+  { key: 'studio', label: '讲回去', icon: 'studio', href: '#/studio' },
   { key: 'review', label: '复习', icon: 'review', href: '#/review' },
   { key: 'archive', label: '档案', icon: 'archive', href: '#/archive' },
 ];
 
 const ROUTES = {
   flow: { view: flow, nav: 'flow', title: '今天' },
+  classroom: { view: classroom, nav: 'classroom', title: '上课' },
   studio: { view: studio, nav: 'studio', title: '讲回去' },
   report: { view: report, nav: 'archive', title: '反馈报告' },
   practice: { view: practice, nav: 'practice', title: '写题' },
@@ -62,10 +65,10 @@ function helpModal() {
     body: `
       <div class="help-sec" style="margin-top:0">
         <h4>一条完整的学习闭环</h4>
-        <p><b>① 上课</b>：在「今天」建一个专题，点「去 OpenMAIC 上课」，把生成的课听一遍，顺手记 2~3 条要点。<br>
-        <b>② 写题</b>：让 AI 围绕这个专题出 5 道题；做错的题会自动进错题本，并变成复习卡片。<br>
-        <b>③ 讲回去</b>：打开摄像头，把刚学的东西讲给 AI 学生听。讲完它会以学生的身份告诉你：哪儿听懂了、哪儿跟丢了、哪儿说错了、它还想追问什么。<br>
-        <b>④ 复习</b>：答追问、清错题、按间隔重复刷卡片。三件事都做完，这个专题的掌握度就上来了。</p>
+        <p><b>① 上课</b>：在「上课」里直接打开 OpenMAIC 的互动课堂。听完把课堂大纲 / 笔记粘贴进「收进这节课」，AI 会整理成<b>知识清单</b>。<br>
+        <b>② 写题</b>：AI 围绕知识清单和主题出 5 道题。做错的题自动进错题本、变成复习卡片，并记进「AI 学生记住的」。<br>
+        <b>③ 讲回去</b>：打开摄像头，把刚学的讲给 AI 学生听。它会以学生的身份告诉你：哪儿听懂了、哪儿跟丢了、哪儿说错了、还想追问什么。<br>
+        <b>④ 复习</b>：答追问、清错题、按间隔重复刷卡片，再看一眼「掌握路径」三列——未碰 / 在学 / 已掌握。</p>
       </div>
       <div class="help-sec">
         <h4>快捷键</h4>
@@ -81,7 +84,8 @@ function helpModal() {
         <p>· 录像是<strong>本地处理</strong>的：视频只存在你这台电脑的浏览器里（IndexedDB），不会上传；只有你点「让 AI 听」时，讲稿文字会发给模型。</p>
         <p>· 实时转写用浏览器自带的语音识别，断网或不支持时，可以在右侧手动输入 / 粘贴讲稿，效果一样。</p>
         <p>· 如果没有配置模型 Key，仍然可以点「看示例反馈」，用一段示例讲稿体验完整报告。</p>
-        <p>· 上课环节默认打开 <code>${esc(openmaic)}</code>，可在「档案 → 设置」修改地址。没有装 OpenMAIC 也不影响其余两步。</p>
+        <p>· 「AI 学生记住的」是这个学生的学习证据：每次讲评里的盲点、说错的地方、做错的题都会自动记下来（带来源、可删），下一次出题和讲评会优先照顾它们。</p>
+        <p>· 上课环节默认内嵌 <code>${esc(openmaic)}</code>，可在「档案 → 设置」修改地址；没有装 OpenMAIC 也不影响其余三步，可以在专题页手动记要点。</p>
       </div>`,
   });
 }

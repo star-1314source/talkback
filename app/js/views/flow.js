@@ -2,10 +2,12 @@
 import {
   state, createUnit, currentUnit, getUnit, setCurrentUnit, updateUnit, toggleClassDone,
   deleteUnit, unitStage, unitMastery, streak, dueCards, todaySeconds, saveNow, log,
+  unitMemory, deleteMemory, removeKeypoint, MEMORY_KINDS,
 } from '../store.js';
 import { getEnv, checkOpenmaic, aiStatusText, aiReady } from '../ai.js';
 import { icon, esc, toast, modal, confirmDialog, ring, debounce, fmtDate, fmtDur, fmtClock, SUBJECTS, snip } from '../util.js';
 import { ctx } from '../ctx.js';
+import { openImportModal } from './classroom.js';
 
 let notesTimer = null;
 
@@ -72,37 +74,75 @@ function stepState(done) {
   return done ? 'done' : '';
 }
 
+function kpCardHTML(unit) {
+  const kps = unit.keypoints || [];
+  if (!kps.length) return '';
+  return `
+    <div class="kp-card" data-kp>
+      <div class="kp-head">${icon('lightbulb')} 知识清单 <span class="count">${kps.length}</span><span class="kp-sub">收自课堂 · 出题、开讲、复盘都用它</span></div>
+      <div class="kp-list">
+        ${kps.map((k, i) => `<div class="kp-item"><span class="kp-num">${String(i + 1).padStart(2, '0')}</span><span class="kp-text">${esc(k)}</span><button type="button" class="kp-x" data-del-kp="${i}" title="删掉这条">${icon('x')}</button></div>`).join('')}
+      </div>
+    </div>`;
+}
+
+function memoryHTML(unit) {
+  const all = unitMemory(unit.id);
+  const mem = all.slice(0, 6);
+  return `
+    <div class="mem-card" data-memory>
+      <div class="mem-head">
+        <div class="mem-title">${icon('brain')} AI 学生记住的 <span class="count">${all.length}</span></div>
+        <span class="mem-sub">只属于这个专题 · 下次出题和讲评会参考它</span>
+      </div>
+      ${mem.length ? `<div class="mem-list">
+        ${mem.map((m) => {
+          const k = MEMORY_KINDS[m.kind] || MEMORY_KINDS.gap;
+          return `<div class="mem-item">
+            <span class="tag ${k.tag}">${k.label}</span>
+            <span class="mem-text">${esc(m.text)}${m.detail ? `<em class="mem-detail">→ ${esc(m.detail)}</em>` : ''}</span>
+            <button type="button" class="kp-x" data-del-mem="${esc(m.id)}" title="忘掉这条">${icon('x')}</button>
+          </div>`;
+        }).join('')}
+        ${all.length > mem.length ? `<div class="mem-more">还有 ${all.length - mem.length} 条，先进去复习一遍再回来看。</div>` : ''}
+      </div>` : `<div class="mem-empty">讲完一遍、做完一组题，这里会自动记下你「没讲清」和「做错」的地方——下次出题与讲评优先照顾它们。</div>`}
+    </div>`;
+}
+
 function pipelineHTML(unit) {
   const st = unitStage(unit);
   const quiz = st.quizzes[0] || null;
   const rep = st.lastReport || null;
   const env = getEnv();
-  const openmaicUrl = state.settings.openmaicUrl || env.openmaic?.url || 'http://localhost:3000';
   const alive = env.openmaic?.alive;
   const notes = unit.notes || '';
   const cueCount = notes.split('\n').map((s) => s.trim()).filter(Boolean).length;
+  const unitCards = state.cards.filter((c) => c.unitId === unit.id).length;
+  const reviewDone = unitCards > 0 && st.dueUnit === 0;
+  const dueAll = dueCards().length;
 
   return `
     <div class="pipeline">
       <!-- ① 上课 -->
       <section class="step ${stepState(st.classDone)}" data-step="class">
-        <div style="display:flex;align-items:center;justify-content:space-between">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
           <span class="step-no">1</span>
-          ${st.classDone ? `<span class="tag jade">${icon('check')} 已上完</span>` : `<span class="tag">待上课</span>`}
+          ${st.classDone ? `<span class="tag jade">${icon('check')} 已收进课堂</span>` : `<span class="tag">待上课</span>`}
         </div>
         <div>
           <div class="step-kicker">Step 01 · 上课</div>
           <div class="step-title">先听一遍</div>
         </div>
-        <p class="step-desc">去 OpenMAIC 生成一堂课，把新知识先过一遍。不用全懂，<b>带着问题去写题</b>。</p>
+        <p class="step-desc">站内直接打开 <b>OpenMAIC</b> 的互动课堂；听完把大纲或笔记<b>收进来</b>，AI 整理成这节的知识清单。</p>
         <div class="step-body">
           <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <a class="btn primary sm" href="${esc(openmaicUrl)}" target="_blank" rel="noopener" data-openmaic>${icon('external')} 去 OpenMAIC 上课</a>
-            <button class="btn sm ${st.classDone ? 'ghost' : 'soft'}" type="button" data-toggle-class>${st.classDone ? '取消完成' : '标记上完了'}</button>
+            <a class="btn primary sm" href="#/classroom?unit=${esc(unit.id)}">${icon('chalkboard')} 进入课堂</a>
+            <button class="btn soft sm" type="button" data-import-class>${icon('inbox')} 收进来</button>
+            <button class="btn ghost sm" type="button" data-toggle-class title="不经过 OpenMAIC、自己记了要点也可以直接标记">${st.classDone ? '取消完成' : '标记上完'}</button>
           </div>
-          <div class="composer-hint" data-om-status style="margin-top:-2px">
+          <div class="composer-hint" data-om-status>
             <span class="dot" style="width:6px;height:6px;border-radius:50%;background:${alive ? 'var(--jade)' : 'var(--amber)'};display:inline-block"></span>
-            <span>${alive ? 'OpenMAIC 在线' : '没检测到 OpenMAIC 在运行，先双击桌面的「启动OpenMAIC.bat」；也可以直接跳过这步'}</span>
+            <span>${alive ? 'OpenMAIC 在线，可直接内嵌上课' : '没检测到 OpenMAIC 在运行，点「进入课堂」会教你怎么启动；也可以直接跳过这步'}</span>
           </div>
           <details class="step-question">
             <summary>上课时顺手记要点 ${cueCount ? `（已记 ${cueCount} 条）` : ''}</summary>
@@ -114,7 +154,7 @@ function pipelineHTML(unit) {
 
       <!-- ② 写题 -->
       <section class="step ${stepState(st.quizDone)}" data-step="quiz">
-        <div style="display:flex;align-items:center;justify-content:space-between">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
           <span class="step-no">2</span>
           ${st.quizDone ? `<span class="tag jade">${icon('check')} 已练习</span>` : `<span class="tag">待写题</span>`}
         </div>
@@ -122,12 +162,12 @@ function pipelineHTML(unit) {
           <div class="step-kicker">Step 02 · 写题</div>
           <div class="step-title">写几道题</div>
         </div>
-        <p class="step-desc">AI 围绕这个专题出 5 道题。做错的题自动进<b>错题本</b>，并变成<b>复习卡片</b>。</p>
+        <p class="step-desc">AI 围绕知识清单出题，还会<b>优先考你之前的薄弱点</b>。做错的自动进错题本并变成卡片。</p>
         <div class="step-body">
           ${st.quizDone ? `
-            <div class="step-stat">${icon('practice')} 最近一次 <b>${quiz.score}</b> 分 · 共练 ${st.quizzes.length} 次${unit.quizIds.length > 1 ? ` · 最好 <b>${st.bestQuiz}</b>` : ''}</div>` : ''}
+            <div class="step-stat">${icon('practice')} <span>最近一次 <b>${quiz.score}</b> 分 · 共练 ${st.quizzes.length} 次${unit.quizIds.length > 1 ? ` · 最好 <b>${st.bestQuiz}</b>` : ''}</span></div>` : ''}
           <div class="step-actions">
-            <a class="btn ${st.quizDone ? '' : 'primary'} sm" href="#/practice?unit=${esc(unit.id)}">${icon('practice')} ${st.quizDone ? '再练一组' : '开始写题'}</a>
+            <a class="btn ${st.quizDone ? '' : 'soft'} sm" href="#/practice?unit=${esc(unit.id)}">${icon('practice')} ${st.quizDone ? '再练一组' : '开始写题'}</a>
             ${st.quizDone ? `<a class="btn ghost sm" href="#/review">看错题</a>` : ''}
           </div>
         </div>
@@ -135,7 +175,7 @@ function pipelineHTML(unit) {
 
       <!-- ③ 讲回去 -->
       <section class="step ${stepState(st.talkDone)}" data-step="talk">
-        <div style="display:flex;align-items:center;justify-content:space-between">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
           <span class="step-no">3</span>
           ${st.talkDone ? `<span class="tag jade">${icon('check')} 已讲 ${st.reports.length} 次</span>` : `<span class="tag">待开讲</span>`}
         </div>
@@ -145,13 +185,36 @@ function pipelineHTML(unit) {
         </div>
         <p class="step-desc">打开摄像头，把学到的讲给 AI 学生听。它会告诉你哪里听懂了、哪里跟丢了、还想追问什么。</p>
         <div class="step-body">
-          ${rep ? `<div class="step-stat">${icon('sparkle')} 上次 <b>${rep.score}</b> 分 · ${fmtDate(rep.createdAt)} · ${fmtDur(rep.durationSec)}</div>` : ''}
+          ${rep ? `<div class="step-stat">${icon('sparkle')} <span>上次 <b>${rep.score}</b> 分 · ${fmtDate(rep.createdAt)} · ${fmtDur(rep.durationSec)}</span></div>` : ''}
           <div class="step-actions">
-            <a class="btn ${st.talkDone ? '' : 'accent'} sm" href="#/studio?unit=${esc(unit.id)}">${icon('video')} ${st.talkDone ? '再讲一遍' : '打开录制棚'}</a>
+            <a class="btn ${st.talkDone ? '' : 'soft'} sm" href="#/studio?unit=${esc(unit.id)}">${icon('video')} ${st.talkDone ? '再讲一遍' : '打开录制棚'}</a>
             ${rep ? `<a class="btn ghost sm" href="#/report?id=${esc(rep.id)}">看上次报告</a>` : ''}
           </div>
         </div>
       </section>
+
+      <!-- ④ 复习 -->
+      <section class="step ${stepState(reviewDone)}" data-step="review">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+          <span class="step-no">4</span>
+          ${reviewDone ? `<span class="tag jade">${icon('check')} 已清空</span>` : st.dueUnit ? `<span class="tag accent">待复习 ${st.dueUnit}</span>` : `<span class="tag">待生成卡片</span>`}
+        </div>
+        <div>
+          <div class="step-kicker">Step 04 · 复习</div>
+          <div class="step-title">别忘了回来</div>
+        </div>
+        <p class="step-desc">错题和追问都成了卡片。按间隔重复，把「见过」变成「记得」。</p>
+        <div class="step-body">
+          <div class="step-stat">${icon('layers')} <span>本专题 <b>${st.dueUnit}</b> 张 · 全站 <b>${dueAll}</b> 张待复习</span></div>
+          <div class="step-actions">
+            <a class="btn ${st.dueUnit ? 'soft' : 'ghost'} sm" href="#/review">${icon('review')} ${st.dueUnit ? '去复习' : '打开复习'}</a>
+          </div>
+        </div>
+      </section>
+    </div>
+    <div class="study-cards">
+      ${kpCardHTML(unit)}
+      ${memoryHTML(unit)}
     </div>`;
 }
 
@@ -189,7 +252,7 @@ export async function render(page) {
     <header class="hero ${unit ? 'slim' : ''}">
       <div class="eyebrow">Feynman Loop · 费曼闭环</div>
       <h1 class="hero-title">讲明白了，<br><em>才算学会</em>。</h1>
-      <p class="hero-sub">先上课，再写题，最后打开摄像头把知识讲给 AI 学生听——它会像真人一样追问、纠错、告诉你哪里没讲透。</p>
+      <p class="hero-sub">先在内嵌的 OpenMAIC 课堂听一遍，把课堂收成知识清单；再写题检验、打开摄像头把知识讲给 AI 学生听——它会追问、纠错，把薄弱点记到下一次。</p>
       <div class="hero-line">
         <b>① 上课</b><i></i><b>② 写题</b><i></i><b>③ 讲回去</b><i></i><b>④ 复习</b>
         <i></i><span>${units.length} 个专题 · 连续 ${st} 天 · 待复习 ${due} 张</span>
@@ -264,10 +327,21 @@ export async function render(page) {
     setTimeout(() => m.body.querySelector('[data-title]')?.focus(), 50);
   });
 
-  // ① 上课
-  page.querySelector('[data-openmaic]')?.addEventListener('click', () => {
-    log('class-open', cur.id);
+  // ① 上课：收进来 / 删要点
+  page.querySelector('[data-import-class]')?.addEventListener('click', () => {
+    openImportModal(cur.id, { onDone: () => ctx.rerender() });
   });
+  page.querySelectorAll('[data-del-kp]').forEach((btn) => btn.addEventListener('click', () => {
+    removeKeypoint(cur.id, Number(btn.dataset.delKp));
+    toast('已删掉这条要点');
+    ctx.rerender();
+  }));
+  // AI 学生记住的：忘掉某条
+  page.querySelectorAll('[data-del-mem]').forEach((btn) => btn.addEventListener('click', () => {
+    deleteMemory(btn.dataset.delMem);
+    toast('已从记忆里移除');
+    ctx.rerender();
+  }));
   page.querySelector('[data-toggle-class]')?.addEventListener('click', () => {
     const next = !cur.classDone;
     toggleClassDone(cur.id, next);
@@ -318,7 +392,9 @@ export async function render(page) {
       const txt = el.querySelectorAll('span')[1];
       if (dot && txt) {
         dot.style.background = j.alive ? 'var(--jade)' : 'var(--amber)';
-        txt.textContent = j.alive ? 'OpenMAIC 在线' : '没检测到 OpenMAIC 在运行，先双击桌面的「启动OpenMAIC.bat」；也可以直接跳过这步';
+        txt.textContent = j.alive
+          ? (j.embeddable ? 'OpenMAIC 在线，可直接内嵌上课' : 'OpenMAIC 在线（点「进入课堂」查看内嵌设置）')
+          : '没检测到 OpenMAIC 在运行，点「进入课堂」会教你怎么启动；也可以直接跳过这步';
       }
     }).catch(() => {});
   }

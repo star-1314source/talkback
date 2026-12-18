@@ -172,6 +172,9 @@ function transcriptBlock(p) {
   if (p.topic) meta.push(`主题：${p.topic}`);
   if (p.goal) meta.push(`本讲目标：${p.goal}`);
   if (p.notes) meta.push(`课前要点/课堂笔记：${p.notes}`);
+  if (Array.isArray(p.memory) && p.memory.length) {
+    meta.push(`AI 学生记得你之前在这里的薄弱点（不用特意点破，讲的时候留意）：\n${p.memory.map((m) => `- ${m}`).join('\n')}`);
+  }
   meta.push(`讲解时长：约 ${Math.round(p.durationSec || 0)} 秒`);
   return `${meta.join('\n')}\n\n【讲稿转写（可能有语音识别错字，按同音理解）】\n${p.transcript}`;
 }
@@ -362,4 +365,33 @@ export async function ocrHandwriting(dataUrl, { hint = '' } = {}) {
   ];
   const text = await chat(messages, { json: false, temperature: 0.1, maxTokens: 2200 });
   return String(text || '').trim();
+}
+
+/** 任务六：把 OpenMAIC 课堂的大纲/笔记整理成「知识清单」 */
+export async function digestClass({ raw, title, subject, goal }) {
+  const messages = [
+    {
+      role: 'system',
+      content: `你是一位会做课堂笔记的学霸助教。学生刚从 OpenMAIC 的 AI 课堂里出来，把课堂大纲 / 讲义 / 笔记 / 测验题复制了下来（可能夹着格式噪声）。请把它整理成这节课的「知识清单」，用来检验他是否真懂，以及之后出题和讲评。
+要求：
+- 严格输出 JSON：{ "keypoints": ["...", ...] }
+- 5~10 条，按课堂顺序；每条是一句完整、可检验的陈述（例如「熵增原理只适用于孤立系统，过程方向是状态数增加的方向」），不要只写名词，也不要写「本节课介绍了……」这类空话。
+- 保留关键定义、成立条件、公式（用纯文本或 LaTeX）、常见易错点；不要编造原文没有的内容。
+- 每条 ≤ 60 字，中文；只输出 JSON，不要输出其他文字。`,
+    },
+    {
+      role: 'user',
+      content: [
+        `学科：${subject || '未注明'}`,
+        `主题：${title || '未注明'}`,
+        goal ? `学习目标：${goal}` : '',
+        '【课堂材料】',
+        String(raw || '').slice(0, 6000),
+      ].filter(Boolean).join('\n'),
+    },
+  ];
+  const out = parseJson(await chat(messages, { temperature: 0.3, maxTokens: 1400 }));
+  const list = Array.isArray(out.keypoints) ? out.keypoints.map((x) => String(x).trim()).filter(Boolean) : [];
+  if (!list.length) throw new AIError('这次没整理出要点，请换一段更完整的课堂内容再试。', 'parse');
+  return list.slice(0, 12);
 }

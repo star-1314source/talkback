@@ -7,7 +7,7 @@ const STORE = 'videos';
 
 function defaults() {
   return {
-    version: 1,
+    version: 2,
     settings: {
       theme: 'light',
       apiKey: '',
@@ -23,6 +23,7 @@ function defaults() {
     quizzes: [],
     wrongs: [],
     cards: [],
+    memory: [],
     logs: [],
     seconds: {},
     currentUnitId: null,
@@ -39,9 +40,10 @@ export function load() {
       const data = JSON.parse(raw);
       Object.assign(state, defaults(), data);
       state.settings = Object.assign(defaults().settings, data.settings || {});
-      for (const k of ['units', 'reports', 'quizzes', 'wrongs', 'cards', 'logs']) {
+      for (const k of ['units', 'reports', 'quizzes', 'wrongs', 'cards', 'memory', 'logs']) {
         if (!Array.isArray(state[k])) state[k] = [];
       }
+      for (const u of state.units) if (!Array.isArray(u.keypoints)) u.keypoints = [];
       if (!state.seconds || typeof state.seconds !== 'object') state.seconds = {};
     }
   } catch (e) {
@@ -129,7 +131,8 @@ export function createUnit({ subject = '其他', title, goal = '' }) {
   if (!title) throw new Error('请先填写要学的主题');
   const unit = {
     id: uid('u'), subject, title, goal: String(goal || '').trim(),
-    notes: '', classDone: false, classAt: null,
+    notes: '', keypoints: [], kpAt: null,
+    classDone: false, classAt: null,
     quizIds: [], reportIds: [], createdAt: Date.now(),
   };
   state.units.unshift(unit);
@@ -164,8 +167,117 @@ export function deleteUnit(id) {
   state.quizzes = state.quizzes.filter((q) => q.unitId !== id);
   state.wrongs = state.wrongs.filter((w) => w.unitId !== id);
   state.cards = state.cards.filter((c) => c.unitId !== id);
+  state.memory = state.memory.filter((m) => m.unitId !== id);
   if (state.currentUnitId === id) state.currentUnitId = state.units[0]?.id || null;
   saveNow();
+}
+
+// ------------------------------ 知识清单（上课收进来） ------------------------------
+/** 把乱七八糟的粘贴文本整理成干净的知识点：去编号、去重、限长 */
+export function normalizeKp(list) {
+  const out = [];
+  for (const raw of Array.isArray(list) ? list : [String(list || '').split('\n')]) {
+    const t = String(raw || '').replace(/^\s*(?:[-*•·]|\d+[.、)）]|[（(]\d+[)）])\s*/, '').trim();
+    if (t.length < 2) continue;
+    const cut = t.slice(0, 220);
+    if (!out.includes(cut)) out.push(cut);
+  }
+  return out;
+}
+
+/** 把课堂整理出的知识清单收进专题；顺手把「已上完课」点亮 */
+export function addKeypoints(unitId, list) {
+  const u = getUnit(unitId);
+  if (!u) return [];
+  if (!Array.isArray(u.keypoints)) u.keypoints = [];
+  const added = [];
+  for (const t of normalizeKp(list)) {
+    if (u.keypoints.includes(t)) continue;
+    u.keypoints.push(t);
+    added.push(t);
+  }
+  if (u.keypoints.length > 24) u.keypoints = u.keypoints.slice(-24);
+  if (added.length) {
+    u.kpAt = Date.now();
+    u.classDone = true;
+    u.classAt = u.classAt || Date.now();
+    log('import-class', unitId, { n: added.length });
+    saveNow();
+  }
+  return added;
+}
+
+export function removeKeypoint(unitId, idx) {
+  const u = getUnit(unitId);
+  if (!u || !Array.isArray(u.keypoints)) return;
+  u.keypoints.splice(idx, 1);
+  saveNow();
+}
+
+export function unitKeypoints(unit) {
+  return unit && Array.isArray(unit.keypoints) ? unit.keypoints : [];
+}
+
+/** 这个专题的全部学习依据：知识清单 + 自由笔记，按行去重 */
+export function unitCues(unit) {
+  if (!unit) return [];
+  const out = [];
+  const push = (s) => {
+    const t = String(s || '').trim().replace(/^\s*(?:[-*•·]|\d+[.、)）])\s*/, '');
+    if (t.length >= 2 && !out.includes(t)) out.push(t);
+  };
+  for (const k of unitKeypoints(unit)) push(k);
+  for (const line of String(unit.notes || '').split('\n')) push(line);
+  return out;
+}
+
+/** 交给 AI 的「这节课学了什么」文本 */
+export function studyText(unit) {
+  return unitCues(unit).join('\n');
+}
+
+// ------------------------------ 学习记忆（AI 学生记住的证据） ------------------------------
+/** 长期学习台式的「可审计记忆」：每条都带来源，能删；出题和讲评会参考它 */
+export const MEMORY_KINDS = {
+  gap: { label: '盲点', tag: 'amber' },
+  error: { label: '误区', tag: 'accent' },
+};
+
+export function addMemory({ unitId = null, kind = 'gap', text, detail = '', source = 'auto', refId = null }) {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  if (!MEMORY_KINDS[kind]) kind = 'gap';
+  if (!Array.isArray(state.memory)) state.memory = [];
+  const dup = state.memory.find((m) => m.unitId === unitId && m.text === t);
+  if (dup) return dup;
+  const item = {
+    id: uid('m'), unitId, kind, text: t.slice(0, 180), detail: String(detail || '').trim().slice(0, 180),
+    source, refId, createdAt: Date.now(),
+  };
+  state.memory.unshift(item);
+  const sameUnit = state.memory.filter((m) => m.unitId === unitId);
+  if (sameUnit.length > 30) {
+    const drop = new Set(sameUnit.slice(30).map((m) => m.id));
+    state.memory = state.memory.filter((m) => !drop.has(m.id));
+  }
+  if (state.memory.length > 400) state.memory.length = 400;
+  save();
+  return item;
+}
+
+export function unitMemory(unitId) {
+  return (state.memory || []).filter((m) => m.unitId === unitId);
+}
+
+export function deleteMemory(id) {
+  state.memory = (state.memory || []).filter((m) => m.id !== id);
+  save();
+}
+
+/** 交给 AI 提示词的记忆摘要 */
+export function memoryPrompt(unitId) {
+  if (!unitId) return [];
+  return unitMemory(unitId).slice(0, 6).map((m) => `${MEMORY_KINDS[m.kind]?.label || '记录'}：${m.text}${m.detail ? `（纠正：${m.detail}）` : ''}`);
 }
 
 export function unitStage(unit) {
@@ -173,10 +285,14 @@ export function unitStage(unit) {
   const quizzes = unit.quizIds.map(getQuiz).filter(Boolean);
   const bestQuiz = quizzes.length ? Math.max(...quizzes.map((q) => q.score || 0)) : null;
   const lastReport = reports[0] || null; // reportIds 头部最新
-  const classDone = !!unit.classDone;
+  const classDone = !!unit.classDone || unitKeypoints(unit).length > 0;
   const quizDone = quizzes.length > 0;
   const talkDone = reports.length > 0;
-  return { classDone, quizDone, talkDone, bestQuiz, lastReport, quizzes, reports };
+  const dueUnit = state.cards.filter((c) => c.unitId === unit.id && c.due <= Date.now()).length;
+  return {
+    classDone, quizDone, talkDone, bestQuiz, lastReport, quizzes, reports,
+    kpCount: unitKeypoints(unit).length, dueUnit, memCount: unitMemory(unit.id).length,
+  };
 }
 
 export function unitMastery(unit) {
@@ -226,6 +342,13 @@ export function saveReport(report) {
     });
   });
   report.cardIds = created.map((c) => c.id);
+  // 把「没讲清」和「说错了」沉淀成学习记忆，下次出题/讲评会参考
+  (fb.gaps || []).slice(0, 3).forEach((g) => {
+    if (g.issue) addMemory({ unitId: report.unitId, kind: 'gap', text: g.issue, detail: g.fix || '', source: 'report', refId: report.id });
+  });
+  (fb.errors || []).slice(0, 2).forEach((e) => {
+    if (e.problem) addMemory({ unitId: report.unitId, kind: 'error', text: e.problem, detail: e.correct || '', source: 'report', refId: report.id });
+  });
   log('talk', report.unitId, { score: report.score });
   saveNow();
   return report;
@@ -274,6 +397,7 @@ export function saveQuiz(quiz) {
   state.quizzes.unshift(quiz);
   const unit = getUnit(quiz.unitId);
   if (unit && !unit.quizIds.includes(quiz.id)) unit.quizIds.unshift(quiz.id);
+  let wrongMemo = 0;
   for (const r of quiz.results || []) {
     const item = quiz.items.find((it) => it.id === r.id);
     if (!item) continue;
@@ -287,6 +411,10 @@ export function saveQuiz(quiz) {
         stem: item.stem, given: r.given, correct: correctText, explanation: item.explanation || '',
         createdAt: Date.now(), fixed: false,
       });
+      if (wrongMemo < 2) {
+        wrongMemo++;
+        addMemory({ unitId: quiz.unitId, kind: 'error', text: `做错了：${item.stem}`, detail: correctText, source: 'quiz', refId: quiz.id });
+      }
       addCard({
         unitId: quiz.unitId, quizId: quiz.id, source: 'wrong',
         front: item.stem, back: `正确答案：${correctText}${item.explanation ? '\n' + item.explanation : ''}`,

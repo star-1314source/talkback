@@ -1,48 +1,52 @@
 # 讲回去 · TalkBack
 
 > **讲明白了，才算学会。**
-> 先上课，再写题，最后打开摄像头把知识讲给 AI 学生听——它会像真人一样追问、纠错、告诉你哪里没讲透。
+> 一个壳，三个引擎，一条闭环：**OpenMAIC 上课 → 写题 → TalkBack 讲给 AI 学生听 → 复习**。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-c8452b.svg)](LICENSE)
-![零依赖](https://img.shields.io/badge/前端-原生%20ES%20Modules-f2eee4?labelColor=1b2130)
+![前端](https://img.shields.io/badge/前端-原生%20ES%20Modules-f2eee4?labelColor=1b2130)
 ![后端](https://img.shields.io/badge/后端-Python%20标准库-1c7257?labelColor=1b2130)
 ![数据](https://img.shields.io/badge/数据-只存在本机-1c7257?labelColor=1b2130)
-![语音转写](https://img.shields.io/badge/语音转写-本地 Whisper-1c7257?labelColor=1b2130)
+![语音转写](https://img.shields.io/badge/语音转写-本地%20Whisper-1c7257?labelColor=1b2130)
+![OpenMAIC](https://img.shields.io/badge/上课-内嵌%20OpenMAIC-c8452b?labelColor=1b2130)
 
-![录制棚](docs/screenshots/studio.jpg)
+![内嵌 OpenMAIC 课堂](docs/screenshots/v2-classroom.jpg)
 
 ---
 
 ## 这是什么
 
-**讲回去（TalkBack）** 是一个围绕「费曼学习法」搭起来的本地学习工作台。它把你每天的学习收成一条闭环：
+**讲回去（TalkBack）v2.0** 把三件本来就该连在一起的事做成了一个工作台——不是三个并排的标签页，而是**同一份学习记录**流过四个环节：
 
 ```
-① 上课  ──→  ② 写题  ──→  ③ 讲回去  ──→  ④ 复习  ──→ （下周再讲一遍）
-OpenMAIC       出题判分       录视频讲给 AI 学生     间隔重复
-听一遍         错题自动入库    追问 · 纠错 · 补讲      错题与追问回流
+① 上课 · OpenMAIC     ② 写题 · 学习台        ③ 讲回去 · TalkBack       ④ 复习 · 学习台
+站内内嵌真课堂    →    AI 围绕知识清单出题   →   录视频讲给 AI 学生听   →   卡片 / 错题 / 掌握路径
+听完「收进来」         优先考记忆里的薄弱点      追问 · 纠错 · 补讲          未碰 / 在学 / 已掌握
+      │                     │                        │                        │
+      └──────── unit.keypoints（知识清单） ──────────┴──── state.memory（AI 学生记住的）──┘
 ```
 
-- **上课**：在「今天」建一个专题，一键打开 [OpenMAIC](https://github.com/THU-MAIC/OpenMAIC) 生成一堂课先过一遍，顺手记 2~3 条要点。
-- **写题**：AI 围绕专题出选择 + 简答，简答题对照得分要点判分；**做错的题自动进错题本，并变成复习卡片**。
-- **讲回去**（核心）：打开摄像头，把刚学的东西讲给 AI 听；**已经录好的讲解视频 / 录音也能直接导入**，本地 Whisper 自动转成讲稿，手写的纸质笔记拍张照也能识别成文字。AI 以「学生」的身份写反馈报告——我听懂了什么、在哪里跟丢了、哪句话说错了该怎么说、我还想追问什么。你可以当场回答追问，AI 判你过没过。
-- **复习**：错题和追问都进了间隔重复队列，按「忘了 / 模糊 / 记得 / 秒答」评分，快到遗忘点时再回来找你。
+- **上课**：在内置的「上课」页直接打开本地 [OpenMAIC](https://github.com/THU-MAIC/OpenMAIC) 的互动课堂（iframe 内嵌，不另开标签）。下课后把课堂大纲或笔记粘贴进「收进这节课」，AI 整理成 **知识清单** 收进专题——写题、开讲、复盘都用它。
+- **写题**：AI 围绕知识清单和主题出选择 + 简答，简答题对照得分要点判分；**做错的题自动进错题本、变成复习卡片，并写进「AI 学生记住的」**。
+- **讲回去**（核心）：打开摄像头，把刚学的东西讲给 AI 听；**已经录好的讲解视频或录音也能直接导入**，本地 Whisper 自动转成讲稿，手写的纸质笔记拍张照也能识别成文字。AI 以「学生」的身份写反馈报告——我听懂了什么、在哪里跟丢了、哪句话说错了、我还想追问什么。你可以当场回答追问，AI 判你过没过。
+- **复习**：错题和追问都进了间隔重复队列，按「忘了 / 模糊 / 记得 / 秒答」评分；复习页顶部的 **掌握路径** 把全部专题分成「未碰 / 在学 / 已掌握」三列。
+- **AI 学生记住的**：每次讲评里的盲点、说错的地方、做错的题都会沉淀成这个专题的**可审计记忆**（带来源、能删），下一次出题和讲评会优先照顾它们。
 
-> 灵感来源：用 OpenMAIC 解决「先听人讲」，用 DeepTutor 的思路解决「诊断 → 练习 → 掌握 → 复习」，而中间缺的那一环——**你自己讲出来**——就是 TalkBack 要补上的位置。
+> 三个项目各司其职：**OpenMAIC** 解决「先听人讲」，**DeepTutor** 的思路解决「诊断 → 练习 → 掌握 → 复习」，中间缺的那一环——**你自己讲出来**——就是 TalkBack。完整的架构取舍见 [docs/创建思路.md](docs/创建思路.md)。
 
 ---
 
 ## 界面一览
 
-| 今天 · 三段式流程 | 反馈报告 |
+| 今天 · 四步闭环 + 知识清单 + 记忆 | 上课 · 内嵌 OpenMAIC |
 | --- | --- |
-| ![流程页](docs/screenshots/flow.jpg) | ![报告](docs/screenshots/report.jpg) |
-| **追问判分** | **写题** |
-| ![追问](docs/screenshots/report-question.jpg) | ![写题](docs/screenshots/practice.jpg) |
-| **复习卡片** | **学习档案** |
-| ![复习](docs/screenshots/review-back.jpg) | ![档案](docs/screenshots/archive.jpg) |
-| **导入已录好的讲解 · 自动转写 + 手写笔记识别** | |
-| ![导入讲解](docs/screenshots/import.jpg) | |
+| ![流程页](docs/screenshots/v2-flow.jpg) | ![课堂页](docs/screenshots/v2-classroom.jpg) |
+| **复习 · 掌握路径** | **反馈报告** |
+| ![掌握路径](docs/screenshots/v2-review.jpg) | ![报告](docs/screenshots/report.jpg) |
+| **录制棚（讲回去）** | **导入已录好的讲解 · 自动转写 + 手写笔记识别** |
+| ![录制棚](docs/screenshots/studio.jpg) | ![导入讲解](docs/screenshots/import.jpg) |
+| **写题** | **学习档案** |
+| ![写题](docs/screenshots/practice.jpg) | ![档案](docs/screenshots/archive.jpg) |
 
 ---
 
@@ -63,11 +67,21 @@ python server.py --open     # 或者 Windows 双击 start.bat，macOS/Linux 运�
 
 浏览器会自动打开 `http://127.0.0.1:8788`。API Key 留在 `.env` 里，只在本地转发，不会进入页面、也不会被提交到 Git（`.gitignore` 已忽略）。
 
+### 想让「上课」页内嵌 OpenMAIC（可选）
+
+不装 OpenMAIC 也能用其余全部功能；想在内嵌课堂里上课，需要本机已经跑着 OpenMAIC（默认 `http://localhost:3000`），并让它允许被另一个端口嵌入——在它的 `.env.local` 末尾加一行，然后重启一次：
+
+```env
+ALLOWED_FRAME_ANCESTORS=http://127.0.0.1:8788 http://localhost:8788
+```
+
+TalkBack 的「上课」页会自动探测并区分三种情况：**没启动**（给启动步骤）、**在线但未放行**（给上面这行配置和新窗口入口）、**可以内嵌**（直接显示课堂）。
+
 ### 方式二：纯前端直连模式（GitHub Pages 也能跑）
 
-如果你把 `app/` 发布到 GitHub Pages，没有 `server.py` 时页面会自动切到直连模式：到 **档案 → 设置** 填入 API Key（只存在你的浏览器 `localStorage` 里），前端会直接调用 OpenAI 兼容接口。
+如果你把 `app/` 发布到 GitHub Pages，没有 `server.py` 时页面会自动切到直连模式：到 **档案 → 设置** 填入 API Key（只存在你的浏览器 `localStorage` 里），前端会直接调用 OpenAI 兼容接口。内嵌课堂需要本地服务模式。
 
-> 没有 Key 也能逛：首页点「看示例报告」，或用录制棚里的「填入示例讲稿」「用示例题组（离线）」体验完整流程。
+> 没有 Key 也能逛：首页点「看示例报告」，或用录制棚里的「填入示例讲稿」「用示例题组（离线）」体验完整流程；「收进来」有「按行直接收」不依赖模型。
 
 ### `.env` 配置项
 
@@ -76,13 +90,13 @@ python server.py --open     # 或者 Windows 双击 start.bat，macOS/Linux 运�
 | `TALKBACK_API_KEY` | 模型 API Key（必填） | — |
 | `TALKBACK_BASE_URL` | OpenAI 兼容接口地址 | `https://api.deepseek.com/v1` |
 | `TALKBACK_MODEL` | 模型名 | `deepseek-chat` |
-| `TALKBACK_OPENMAIC` | 上课环节打开的 OpenMAIC 地址 | `http://localhost:3000` |
+| `TALKBACK_OPENMAIC` | 上课环节内嵌的 OpenMAIC 地址 | `http://localhost:3000` |
 
 ---
 
 ## 它会怎么「听」你讲
 
-1. **录制，或者导入**：摄像头 + 麦克风录制（暂停 / 续录 / 重录随意），没有摄像头自动降级为纯录音；**也可以导入手机、电脑上已经录好的讲解视频或录音**（mp4 / mov / webm / mp3 / m4a / wav…）；不想录还可以直接写 / 粘贴讲稿。
+1. **录制，或者导入**：摄像头 + 麦克风录制（暂停 / 续录 / 重录随意），没有摄像头自动降级为纯录音；**也可以导入手机、电脑上已经录好的讲解视频或录音**（mp4 / mov / webm / mp3 / m4a / wav…）；不想录还可以直接写或粘贴讲稿。
 2. **转写**：
    - 现场录制时，浏览器自带语音识别 `zh-CN` 实时出字；
    - **导入的视频 / 录音（或重录的现场录音）用本地 Whisper 转写**：模型在浏览器里跑（transformers.js + ONNX Runtime WASM），不需要任何 API Key，音频不出本机；三种模型可选——`极速 tiny`（约 45 MB）/ `标准 base`（约 82 MB）/ `精细 small`（约 255 MB，中文更准，推荐），首次选中时自动从镜像下载并缓存，之后离线也能用。中文转写结果会统一转成简体并带标点，转完可以逐字校对。
@@ -98,6 +112,7 @@ python server.py --open     # 或者 Windows 双击 start.bat，macOS/Linux 运�
    - **我想追问**：学生真的会举手问的问题（附参考答案与出题意图）——你可以当场作答，AI 判分；答得好，卡片推迟 3 天，答不好留在今天
    - **下一轮怎么讲**：补讲清单 + 下一轮重点
 5. **报告可导出** Markdown、可打印成 PDF；录像只保存在本机浏览器，下次打开报告还能回放。
+6. **闭环回流**：报告里的「跟丢了」「说错了」和错题会写进这个专题的**学习记忆**，并在「今天」页可见、可删；下一次出题与讲评会把它们带上。
 
 报告长这样（真实输出节选）：
 
@@ -110,42 +125,51 @@ python server.py --open     # 或者 Windows 双击 start.bat，macOS/Linux 运�
 
 ---
 
-## 和 OpenMAIC、DeepTutor 的关系
+## 三个引擎各自负责什么
 
-| | 它管什么 | 在 TalkBack 里的位置 |
+| 引擎 | 它管什么 | 在 TalkBack 里怎么落地 |
 | --- | --- | --- |
-| [OpenMAIC](https://github.com/THU-MAIC/OpenMAIC) | 生成一堂可演播的课 | **第 1 步「上课」**：入口卡片 + 在线状态检测 + 课堂笔记要点（笔记会喂给出题和录制棚提示卡） |
-| DeepTutor 的思路 | 诊断 → 练习 → 掌握 → 复习 的个性化工作台 | **第 2、4 步**：出题判分、错题本、掌握度、SM-2 式间隔重复 |
-| **讲回去 TalkBack** | 你讲，AI 听 → 追问 / 纠错 / 补讲 | **第 3 步**：费曼式讲解复盘，输出的追问与纠错直接变成复习卡片回流 |
+| [OpenMAIC](https://github.com/THU-MAIC/OpenMAIC) | 生成一堂可演播、可插话的互动课 | **第 1 步「上课」**：站内 iframe 内嵌（`frame-ancestors` 探测与三态引导）；「收进这节课」把课堂变成 `unit.keypoints` |
+| DeepTutor 的思路 | 长期个性化学习台：知识库 → 诊断 → 练习 → 掌握 → 复习 → 记忆 | **第 2、4 步**：知识清单作出题依据；`state.memory` 可审计记忆（盲点/误区，带来源可删）；错题本；SM-2 间隔复习；掌握度；复习页「掌握路径」三列 |
+| **讲回去 TalkBack** | 你讲，AI 听 → 追问 / 纠错 / 补讲 | **第 3 步「讲回去」**：录制 / 导入 / 本地 Whisper / 手写识别 / 反馈报告；报告与错题回流到卡片与记忆 |
 
-没有安装 OpenMAIC 也能正常用：上课这一步可以手动标记完成，或者直接跳过。
+> DeepTutor 本身没有被打包进这个仓库（它是一套较重的 Python 后端）。这里落地的是它的学习机制，而不是它的代码；边界与取舍见 [docs/创建思路.md](docs/创建思路.md)。
+> 没有安装 OpenMAIC 也能正常用：可以进课堂页按引导启动，或者在专题页手动记要点 / 按行收。
 
 ---
 
 ## 功能清单
 
-- **今天（流程）**
+- **今天（闭环驾驶舱）**
   - 新建专题（学科 / 主题 / 目标）· 多个专题切换 · 删除（连带清理）
-  - 三步流水线：每步完成状态、得分/次数摘要、掌握度环形进度
-  - 课堂笔记要点（自动保存，供出题与录制棚提示卡使用）
+  - **四步流水线**：上课 → 写题 → 讲回去 → 复习，各自完成状态、得分摘要、本专题待复习数、掌握度环形进度
+  - **知识清单**：收自课堂的要点列表（可逐条删除）
+  - **AI 学生记住的**：盲点 / 误区清单（带纠正与来源，可单条忘掉；上限 30 条/专题）
+  - 自由笔记（自动保存，供出题与录制棚提示卡使用）
+- **上课（内嵌 OpenMAIC）**
+  - 工具条：当前专题 / 知识清单条数 / 在线与可内嵌状态 / 重新检测 / 新窗口 / 收进这节课
+  - 三态引导：未启动（启动步骤）· 在线但未放行（给出 `ALLOWED_FRAME_ANCESTORS` 配置）· 可内嵌（完整课堂 iframe）
+  - **收进来弹窗**：AI 整理成 5~10 条可检验的知识清单 `digestClass()`，或按行直收（离线兜底）；自动点亮「已上完课」
 - **录制棚**
   - 摄像头预览（镜像切换）· 录制 / 暂停 / 续录 / 重录 · 计时 · 自动降级纯录音
   - Web Speech API 实时转写 + 停止后可编辑校对；字数 / 语速 / 过短或过快提示
-  - **导入已录好的讲解视频 / 录音**（`导入视频 / 录音` 入口）：视频在舞台回放、纯录音显示专属回放卡；自动用本地 Whisper 转写并填入讲稿，带下载 / 听写进度条；可随时「重新转写」，可选模型并记住选择
+  - **导入已录好的讲解视频或录音**（`导入视频 / 录音` 入口）：视频在舞台回放、纯录音显示专属回放卡；自动用本地 Whisper 转写并填入讲稿，带下载 / 听写进度条；可随时「重新转写」，可选模型并记住选择
   - **手写笔记识别**：`拍图识别` 支持一次选多张照片，逐张识别后追加到「上课笔记」，自动保存并同步到提示卡要点
-  - 提示卡：本讲目标 + 课堂要点勾选清单
+  - 提示卡：本讲目标 + 知识清单与笔记去重合并后的勾选清单
   - 「让 AI 听」分析遮罩；总评可选浏览器朗读
 - **反馈报告**
   - 五维评分条、听懂 / 跟丢 / 纠错 / 追问 / 下一轮五大板块
   - 追问可作答并实时判分（AI 批改，Ctrl+Enter 提交）· 看参考答案
   - 录像回放（IndexedDB）· 原讲稿折叠查看 · 导出 Markdown · 打印/存 PDF
   - 「再讲一遍」「针对薄弱点出题」
+  - 自动沉淀：盲点 / 误区写入学习记忆，追问与纠错变成卡片
 - **写题**
-  - 按专题、课堂笔记、薄弱点出题（3 / 5 / 8 题，基础 / 适中 / 偏难）
+  - 按专题、**知识清单与笔记**、薄弱点（记忆 + 上次报告）出题（3 / 5 / 8 题，基础 / 适中 / 偏难）
   - 选择 + 简答；选择题本地判分，简答题 AI 对照得分要点批改；离线时兜底估算
-  - 逐题回顾（你的答案 / 正确答案 / 解析 / 点评）；错题自动进错题本 + 生成卡片
+  - 逐题回顾（你的答案 / 正确答案 / 解析 / 点评）；错题自动进错题本 + 生成卡片 + 写进记忆
   - 内置离线示例题组（热力学第二定律），不配 Key 也能体验
 - **复习**
+  - **掌握路径**：未碰 / 在学（<80）/ 已掌握（≥80）三列，点一下就回那个专题
   - 间隔重复（忘了 10 分钟 / 模糊 / 记得 / 秒答），下一档间隔实时显示
   - 3D 翻面卡片，键盘 `Space` 翻面、`1–4` 评分
   - 错题本（标记订正、删除）· 全部卡片列表（来源标签、到期时间）
@@ -153,9 +177,9 @@ python server.py --open     # 或者 Windows 双击 start.bat，macOS/Linux 运�
   - 连续学习、累计讲解分钟数、平均分、卡片平均掌握
   - 12 周学习热力图、讲解得分走势图、报告与专题历史
   - 设置（模型 / OpenMAIC 地址 / 默认人设与强度 / 朗读开关）
-  - 备份导出 / 导入（JSON，不含视频）· 清空数据
+  - 备份导出 / 导入（JSON，不含视频，含知识清单与记忆）· 清空数据
 - **体验**
-  - 明 / 暗双主题 · 快捷键帮助（`?`）· 响应式（桌面侧栏 → 手机底栏）· 无构建、无框架、无外链资源
+  - 明 / 暗双主题 · 快捷键帮助（`?`）· 响应式（桌面侧栏 → 手机底栏，390px 六项导航）· 无构建、无框架、无外链资源
 
 ### 快捷键
 
@@ -171,11 +195,12 @@ python server.py --open     # 或者 Windows 双击 start.bat，macOS/Linux 运�
 
 ## 数据与隐私
 
-- 专题、报告、题目、错题、卡片、学习记录：存在浏览器 `localStorage`（键 `talkback.v1`）。
+- 专题、知识清单、学习记忆、报告、题目、错题、卡片、学习记录：存在浏览器 `localStorage`（键 `talkback.v1`，向后兼容 v1 数据）。
 - 录像 / 导入的视频与录音 Blob：存在本机 **IndexedDB**（库 `talkback-media`），**不上传**。
 - **语音转写完全在浏览器本地完成**：Whisper 模型文件首次从 `hf-mirror.com` 下载并缓存在浏览器里（transformers.js / ONNX Runtime 运行时已经内置在 `app/vendor/`，不依赖外部 CDN）；音频数据不会发给任何服务器。
 - 手写笔记识别会把**图片**发给模型服务（和「让 AI 听」共用同一个通道）；只发你主动选中的笔记照片，不包含录像。
-- 只有在你点「让 AI 听 / 出题 / 提交回答 / 拍图识别」时，相关**文字或笔记图片**（讲稿、题目、回答、笔记照片）才会发给模型服务。
+- 「收进这节课」粘贴的课堂材料与「AI 整理」请求会发给你配置的模型服务；不想发送就用「按行直接收」。
+- 只有在你点「让 AI 听 / 出题 / 提交回答 / 拍图识别 / AI 整理」时，相关文字或笔记图片才会发给模型服务。
 - `.env`、`.env.local` 已被 `.gitignore` 忽略；直连模式的 Key 只存在你自己的浏览器里。
 - 清理浏览器站点数据会清空本地记录，重要数据请在「档案」里导出备份。
 
@@ -192,35 +217,37 @@ TalkBack/
 │   │   ├── transformers/     #   transformers.js + ONNX Runtime WASM（约 22 MB）
 │   │   └── opencc/t2cn.js    #   OpenCC 繁→简 转换
 │   └── js/
-│       ├── app.js            # 路由、导航、主题、帮助
-│       ├── store.js          # 状态、SRS 调度、掌握度、IndexedDB 视频存取、备份
-│       ├── ai.js             # 环境探测、模型调用、五个任务（反馈/判分/出题/批改/手写识别）的提示词与结果规整
+│       ├── app.js            # 路由、六项导航、主题、帮助
+│       ├── store.js          # 状态、知识清单、学习记忆、SRS、掌握度、IndexedDB 视频、备份
+│       ├── ai.js             # 环境探测、模型调用、六个任务（反馈/判分/出题/批改/手写识别/课堂整理）
 │       ├── asr.js            # 本地语音转写：音轨解码 → Whisper（WASM）→ 简体转换
 │       ├── recorder.js       # MediaRecorder + Web Speech API 封装
 │       ├── util.js           # 图标、弹窗、格式化、示例数据
-│       └── views/            # flow / studio / report / practice / review / archive
-├── server.py                 # 零依赖本地服务：静态托管 + /api/health + /api/chat 代理
+│       └── views/            # flow / classroom / studio / report / practice / review / archive
+├── server.py                 # 零依赖本地服务：静态托管 + /api/health + /api/openmaic + /api/chat 代理
 ├── start.bat / start.sh      # 一键启动
 ├── .env.example              # 配置样例（复制为 .env）
-├── docs/screenshots/         # README 截图
+├── docs/
+│   ├── 创建思路.md            # 三引擎一闭环的架构与取舍
+│   └── screenshots/          # README 截图
 └── .github/workflows/        # Pages 自动部署 + CI 语法检查
 ```
 
-**技术栈**：原生 HTML / CSS / ES Modules（零构建）、Python 标准库、DeepSeek（OpenAI 兼容）、MediaRecorder、Web Speech API、IndexedDB、transformers.js + Whisper（ONNX Runtime WASM）、OpenCC。
+**技术栈**：原生 HTML / CSS / ES Modules（零构建）、Python 标准库、DeepSeek（OpenAI 兼容）、MediaRecorder、Web Speech API、IndexedDB、transformers.js + Whisper（ONNX Runtime WASM）、OpenCC、OpenMAIC（本地运行、iframe 内嵌）。
 
 ### 本地接口（`server.py`）
 
 | 接口 | 说明 |
 | --- | --- |
-| `GET /api/health` | 服务状态、是否配置 Key、模型、OpenMAIC 是否在线 |
-| `GET /api/openmaic` | 刷新 OpenMAIC 在线状态 |
+| `GET /api/health` | 服务状态、是否配置 Key、模型、OpenMAIC `{url, alive, embeddable, frameAncestors, reason}` |
+| `GET /api/openmaic` | 刷新 OpenMAIC 状态（同时重新探测 CSP 是否允许内嵌） |
 | `POST /api/chat` | 转发 `{messages, json_mode, temperature, max_tokens, model?}` 到模型服务 |
 
 ---
 
 ## 部署到 GitHub Pages
 
-仓库已带 `.github/workflows/pages.yml`：推送到 `main` 后，在仓库 **Settings → Pages** 把 Source 选为 **GitHub Actions** 即可。它会把 `app/` 目录发布为静态站点（直连模式）。想要本地服务模式，就在自己电脑上 `python server.py`。
+仓库已带 `.github/workflows/pages.yml`：推送到 `main` 后，在仓库 **Settings → Pages** 把 Source 选为 **GitHub Actions** 即可。它会把 `app/` 目录发布为静态站点（直连模式，不含内嵌课堂与本地代理）。想要完整模式，就在自己电脑上 `python server.py`。
 
 ## 开发
 
@@ -235,6 +262,15 @@ python -m py_compile server.py
 
 ## 常见问题
 
+**「上课」页显示「OpenMAIC 还没启动」？**
+它是一套独立的课堂应用（Next.js + PostgreSQL），要先在它自己的目录里启动（双击 `启动OpenMAIC.bat` 或 `pnpm dev`），等 `http://localhost:3000` 能打开，再回 TalkBack 点「重新检测」。也可以直接跳过这一步——在专题页手动记要点照样走通闭环。
+
+**「上课」页显示「在线，但还不允许被内嵌」？**
+OpenMAIC 默认发 `frame-ancestors 'self'`，跨端口 iframe 会被浏览器拦。按页面提示在它的 `.env.local` 末尾加 `ALLOWED_FRAME_ANCESTORS=http://127.0.0.1:8788 http://localhost:8788` 并重启一次；不想重启就先点「在新窗口打开」。
+
+**重启 OpenMAIC 时报 `turbo-tasks internal panic`？**
+多半是上次进程被强杀把 Turbopack 缓存写坏了。关掉进程，删除它的 `.next` 目录再启动即可（只是缓存，不会动数据）。
+
 **摄像头打不开？**
 确认你是通过 `http://127.0.0.1:8788` 或 `https://` 打开的（直接双击 HTML 文件不行），并允许浏览器使用摄像头 / 麦克风。设备被会议软件占用时也会失败。没有摄像头会自动切到纯录音，也可以直接用文字讲稿。
 
@@ -245,7 +281,7 @@ python -m py_compile server.py
 - 第一次使用某个模型要下载 45~255 MB（进度条会显示「编码器 / 解码器 xx%」），只下一次；之后从浏览器缓存读取。
 - 时长 1 分钟左右的讲解，转写耗时大约是音频时长的 0.4~1 倍（`small` 最慢、最准；`tiny` 最快）。第一次加载模型还要再多等几秒到几十秒。
 - 提示「浏览器解不开这个文件的音轨」：多半是特殊编码，用手机相册或剪辑软件导出成 mp4 / mp3 再导入即可。
-- 视频绝大部分时长约 10 分钟以上建议先剪成小段；转写完成后请对照音视频校对讲稿，再点「让 AI 听」。
+- 视频绝大多数时长约 10 分钟以上建议先剪成小段；转写完成后请对照音视频校对讲稿，再点「让 AI 听」。
 
 **手写识别准吗？**
 对字迹清楚的笔记、公式和列表识别很好；连笔严重、字很小或光线差时会标「□」或认错，识别结果都进入「上课笔记」文本框，可以对照原图改。手写识别需要模型通道（和 AI 学生共用同一个 Key）；纯语音转写不需要 Key。
@@ -256,25 +292,33 @@ python -m py_compile server.py
 **报告里的追问卡片去哪了？**
 在「复习」里。答得好的会推到 3 天后，答得不好或没答的留在当天队列。
 
+**「AI 学生记住的」会不会越积越多、越记越偏？**
+每条记忆都带来源（哪份报告 / 哪次练习）、能单条删除；同一专题上限 30 条，喂给模型只取前 6 条。旧备份导入后记忆也会跟着回来。
+
 **录像会不会丢？**
-换浏览器、清缓存、无痕窗口或导入备份后，录像不会跟着走（备份 JSON 故意不含视频）。报告文字、题目、卡片都还在。
+换浏览器、清缓存、无痕窗口或导入备份后，录像不会跟着走（备份 JSON 故意不含视频）。报告文字、知识清单、记忆、题目、卡片都还在。
 
 ---
 
 ## 路线图
 
+- [x] 站内内嵌 OpenMAIC 课堂（`frame-ancestors` 探测 + 三态引导）
+- [x] 「收进这节课」：课堂 → 知识清单（AI 整理 / 按行直收）
+- [x] AI 学生记住的：可审计学习记忆并注入出题 / 讲评
+- [x] 复习页掌握路径（未碰 / 在学 / 已掌握）
 - [x] 导入已录好的讲解视频 / 录音，本地 Whisper 自动转写（零 Key）
 - [x] 手写笔记拍照识别（多模态模型），识别结果并入上课笔记
+- [ ] OpenMAIC 课程与专题自动桥接（导出 / 深链）
 - [ ] 讲解视频的逐句时间戳，点击文字跳到录像对应位置
 - [ ] 同一专题多次讲解的对比（哪里进步了、哪里又卡住了）
 - [ ] 导出 Anki `.apkg`
-- [ ] OpenMAIC 课程与专题双向深链
+- [ ] 可选的 DeepTutor Web UI 内嵌入口
 - [ ] 英文界面
 
 ## 致谢
 
-- [OpenMAIC](https://github.com/THU-MAIC/OpenMAIC) —— 上课环节的灵感与入口
-- [DeepTutor](https://github.com/HKUDS/DeepTutor) —— 诊断、练习、掌握、复习的工作台思路
+- [OpenMAIC](https://github.com/THU-MAIC/OpenMAIC) —— 上课环节的引擎（本地运行、iframe 内嵌）
+- [DeepTutor](https://github.com/HKUDS/DeepTutor) —— 知识库、诊断、练习、掌握、复习与可审计记忆的工作台思路
 - [transformers.js](https://github.com/huggingface/transformers.js) 与 [Whisper](https://github.com/openai/whisper)（Xenova 的 ONNX 权重）—— 浏览器里的本地语音转写
 - [OpenCC](https://github.com/troy351/opencc-js) —— 转写结果的繁简转换
 - 费曼学习法：*如果你不能用简单的话讲清楚，说明你还没真正弄懂。*

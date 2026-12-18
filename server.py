@@ -19,6 +19,7 @@ import argparse
 import json
 import mimetypes
 import os
+import re
 import socket
 import sys
 import time
@@ -31,7 +32,7 @@ from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent
 APP_DIR = ROOT / "app"
-VERSION = "1.0.0"
+VERSION = "2.0.0"
 
 DEFAULT_BASE = "https://api.deepseek.com/v1"
 DEFAULT_MODEL = "deepseek-chat"
@@ -106,6 +107,40 @@ def openmaic_alive(url: str) -> bool:
         return port_open(host, port)
     except Exception:
         return False
+
+
+def openmaic_frame_info(url: str, app_port: int | None = None) -> dict:
+    """探测 OpenMAIC 是否在线，以及它的 CSP 是否允许被本服务（另一个端口）内嵌。
+
+    OpenMAIC 默认只发 `frame-ancestors 'self'`，跨端口 iframe 会被浏览器拦下；
+    在它的 .env.local 里加 ALLOWED_FRAME_ANCESTORS=http://127.0.0.1:8788 并重启即可放行。
+    """
+    info = {"url": url, "alive": openmaic_alive(url), "embeddable": False, "frameAncestors": [], "reason": ""}
+    if not info["alive"]:
+        info["reason"] = "offline"
+        return info
+    try:
+        req = urllib.request.Request(url, method="GET", headers={"User-Agent": f"TalkBack/{VERSION}"})
+        with urllib.request.urlopen(req, timeout=2.5) as resp:
+            headers = resp.headers
+    except Exception:
+        info["reason"] = "probe_failed"
+        return info
+    csp = headers.get("Content-Security-Policy", "") or ""
+    xfo = (headers.get("X-Frame-Options", "") or "").strip().lower()
+    m = re.search(r"frame-ancestors\s+([^;]+)", csp, re.I)
+    origins = [x.strip().lower() for x in m.group(1).split() if x.strip()] if m else []
+    info["frameAncestors"] = origins
+    allowed = {"*", "http://127.0.0.1:*", "http://localhost:*", "http://127.0.0.1", "http://localhost"}
+    if app_port:
+        allowed |= {f"http://127.0.0.1:{app_port}", f"http://localhost:{app_port}"}
+    if origins:
+        # 'self' 只代表 OpenMAIC 自己的源；TalkBack 是另一个端口，不能算
+        info["embeddable"] = any(o == "*" or o in allowed for o in origins)
+    elif not xfo:
+        info["embeddable"] = True
+    info["reason"] = "" if info["embeddable"] else "blocked"
+    return info
 
 
 # --------------------------------------------------------------------------- #
@@ -237,12 +272,12 @@ class Handler(BaseHTTPRequestHandler):
                     "hasKey": bool(cfg["key"]),
                     "model": cfg["model"],
                     "base": cfg["base"],
-                    "openmaic": {"url": cfg["openmaic"], "alive": openmaic_alive(cfg["openmaic"])},
+                    "openmaic": openmaic_frame_info(cfg["openmaic"], self.server.server_port),
                 },
             )
             return
         if path == "/api/openmaic":
-            self.send_json(200, {"url": self.cfg["openmaic"], "alive": openmaic_alive(self.cfg["openmaic"])})
+            self.send_json(200, openmaic_frame_info(self.cfg["openmaic"], self.server.server_port))
             return
         self.serve_static(path)
 
