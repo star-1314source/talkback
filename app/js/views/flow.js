@@ -17,7 +17,18 @@ function saveNotes(unitId, value) {
   notesTimer = setTimeout(() => { updateUnit(unitId, { notes: value }); }, 400);
 }
 
+function subjectList(extra = '') {
+  const out = [];
+  const add = (s) => { s = String(s || '').trim(); if (s && !out.includes(s)) out.push(s); };
+  SUBJECTS.forEach(add);
+  (state.units || []).forEach((u) => add(u.subject));
+  add(extra);
+  return out;
+}
+
 function composerHTML(defaultSubject = '') {
+  const subs = subjectList(defaultSubject);
+  const picked = defaultSubject || subs[0];
   return `
     <div class="composer card" data-composer>
       <div class="composer-head">
@@ -28,7 +39,12 @@ function composerHTML(defaultSubject = '') {
         <div class="field">
           <label>学科</label>
           <div class="chips" data-chips>
-            ${SUBJECTS.map((s) => `<button type="button" class="chip ${s === (defaultSubject || SUBJECTS[0]) ? 'on' : ''}" data-subject="${esc(s)}">${esc(s)}</button>`).join('')}
+            ${subs.map((s) => `<button type="button" class="chip ${s === picked ? 'on' : ''}" data-subject="${esc(s)}">${esc(s)}</button>`).join('')}
+            <button type="button" class="chip chip-new" data-new-subject>${icon('plus')} 新建学科</button>
+          </div>
+          <div class="subject-new" data-subject-new hidden>
+            <input class="input" data-subject-input maxlength="16" placeholder="输入新学科名，例如：化学 / 英语 / 生物" autocomplete="off">
+            <button type="button" class="btn sm" data-subject-ok>确定</button>
           </div>
         </div>
         <div class="field">
@@ -51,12 +67,52 @@ function bindComposer(root, onDone) {
   const box = root && root.matches && root.matches('[data-composer]') ? root : root?.querySelector('[data-composer]');
   if (!box) return;
   let subject = box.querySelector('.chip.on')?.dataset.subject || SUBJECTS[0];
-  box.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => {
-    box.querySelectorAll('.chip').forEach((x) => x.classList.remove('on'));
-    c.classList.add('on');
-    subject = c.dataset.subject;
+  const chips = box.querySelector('[data-chips]');
+  const newBtn = box.querySelector('[data-new-subject]');
+  const newWrap = box.querySelector('[data-subject-new]');
+  const newInput = box.querySelector('[data-subject-input]');
+  const selectChip = (chip) => {
+    chips.querySelectorAll('.chip').forEach((x) => x.classList.remove('on'));
+    chip.classList.add('on');
+    subject = chip.dataset.subject;
+  };
+  chips.querySelectorAll('.chip[data-subject]').forEach((c) => c.addEventListener('click', () => {
+    selectChip(c);
     box.querySelector('[data-title]')?.focus();
   }));
+  const closeNewSubject = () => {
+    if (newWrap) newWrap.hidden = true;
+    if (newInput) newInput.value = '';
+  };
+  const addSubject = () => {
+    const name = (newInput?.value || '').trim().replace(/\s+/g, ' ');
+    if (!name) { toast('先写下学科名称', 'err'); newInput?.focus(); return; }
+    if (name.length > 16) { toast('学科名别超过 16 个字', 'err'); newInput?.focus(); return; }
+    let chip = [...chips.querySelectorAll('.chip[data-subject]')].find((c) => c.dataset.subject === name);
+    if (!chip) {
+      chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'chip chip-custom';
+      chip.dataset.subject = name;
+      chip.textContent = name;
+      chip.title = '自定义学科';
+      chips.insertBefore(chip, newBtn);
+      chip.addEventListener('click', () => { selectChip(chip); box.querySelector('[data-title]')?.focus(); });
+    }
+    selectChip(chip);
+    closeNewSubject();
+    box.querySelector('[data-title]')?.focus();
+  };
+  newBtn?.addEventListener('click', () => {
+    if (!newWrap) return;
+    newWrap.hidden = false;
+    newInput?.focus();
+  });
+  box.querySelector('[data-subject-ok]')?.addEventListener('click', addSubject);
+  newInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addSubject(); }
+    if (e.key === 'Escape') closeNewSubject();
+  });
   const submit = () => {
     const title = box.querySelector('[data-title]').value.trim();
     const goal = box.querySelector('[data-goal]').value.trim();

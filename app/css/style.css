@@ -233,6 +233,12 @@ img, video, svg { display: block; max-width: 100%; }
 }
 .chip:hover { border-color: var(--ink-2); color: var(--ink); }
 .chip.on { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.chip-new { border-style: dashed; color: var(--muted); }
+.chip-new:hover { border-color: var(--ink-2); color: var(--ink); border-style: solid; }
+.chip-custom::after { content: '自定义'; font-size: 10.5px; opacity: .55; margin-left: 2px; }
+.subject-new { display: flex; gap: 8px; margin-top: 8px; }
+.subject-new[hidden] { display: none; }
+.subject-new .input { flex: 1; min-width: 0; height: 34px; font-size: 13.5px; }
 
 .seg { display: inline-flex; padding: 3px; background: var(--paper-3); border-radius: 10px; gap: 2px; border: 1px solid var(--line); }
 .seg button { border: 0; background: transparent; padding: 5px 11px; border-radius: 8px; font-size: 13px; color: var(--ink-2); transition: .16s; white-space: nowrap; }
