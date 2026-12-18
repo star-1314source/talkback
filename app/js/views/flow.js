@@ -355,6 +355,7 @@ export async function render(page) {
 
   const hero = `
     <header class="hero ${unit ? 'slim' : ''}">
+      <div class="hero-seal" aria-hidden="true">讲明白才算学会</div>
       <div class="eyebrow">Feynman Loop · 费曼闭环</div>
       <h1 class="hero-title">讲明白了，<br><em>才算学会</em>。</h1>
       <p class="hero-sub">先在内嵌的 OpenMAIC 课堂听一遍，把课堂收成知识清单；再写题检验、打开摄像头把知识讲给 AI 学生听——它会追问、纠错，把薄弱点记到下一次。</p>

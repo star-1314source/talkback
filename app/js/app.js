@@ -2,6 +2,7 @@
 import { load, state, setSetting, dueCards } from './store.js';
 import { initEnv } from './ai.js';
 import { startAutoSync } from './hub.js';
+import { initBackdrop, initSparks, initMotion } from './motion.js';
 import { icon, $, esc, modal, toast } from './util.js';
 import { ctx } from './ctx.js';
 import * as flow from './views/flow.js';
@@ -129,6 +130,7 @@ async function render() {
   current = { name, view: route.view, pageEl: page };
   try {
     await route.view.render(page, params, { token: my, isCurrent: () => my === token, rerender: render });
+    if (my === token) initMotion(page);
   } catch (e) {
     console.error('[render]', e);
     if (my === token) page.innerHTML = errorView(e);
@@ -167,6 +169,8 @@ async function boot() {
   load();
   applyTheme();
   initShell();
+  initBackdrop();
+  initSparks();
   try { await initEnv(); } catch (e) { console.warn('[env]', e); }
   if (location.protocol === 'file:') {
     setTimeout(() => toast('建议双击项目里的 start.bat 启动本地服务，体验更完整', 'err', 5000), 600);

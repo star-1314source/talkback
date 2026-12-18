@@ -18,7 +18,7 @@
 
 ## 这是什么
 
-**讲回去（TalkBack）v2.2** 把三件本来就该连在一起的事做成了一个工作台——不是三个并排的标签页，而是**同一份学习记录**流过四个环节：
+**讲回去（TalkBack）v2.3** 把三件本来就该连在一起的事做成了一个工作台——不是三个并排的标签页，而是**同一份学习记录**流过四个环节：
 
 ```
 ① 上课 · OpenMAIC     ② 写题 · 学习台        ③ 讲回去 · TalkBack       ④ 复习 · 学习台
@@ -39,6 +39,8 @@
 ---
 
 ## 界面一览
+
+> **v2.3「纸间极光」视觉层**（`app/css/refresh.css` + `app/js/motion.js`，零依赖、离线可用）：暖纸、墨色、朱砂的底子上加了缓慢流动的极光与网格、首屏拆字入场与大标题渐变、右侧费曼闭环轨道（上课 → 写题 → 讲回去 → 复习）、滚动字带、Bento 四步卡片与边框流光、聚光悬停卡片、统计数字滚动、按钮流光/磁吸与点击火花。所有动效在 `prefers-reduced-motion` 下自动关闭；不改变任何数据与交互契约。
 
 | 今天 · 四步闭环 + 知识清单 + 记忆 | 上课 · 内嵌 OpenMAIC |
 | --- | --- |
@@ -273,6 +275,7 @@ TalkBack/
 │       ├── asr.js            # 本地语音转写：音轨解码 → Whisper（WASM）→ 简体转换
 │       ├── recorder.js       # MediaRecorder + Web Speech API 封装
 │       ├── hub.js            # v2.2 DeepTutor 学习中枢桥接：快照推送 / 自动同步 / 上下文回读合并
+│       ├── motion.js         # v2.3 视觉动效层：极光背景 / 拆字 / 滚动字带 / 聚光 / 数字滚动 / 点击火花
 │       ├── util.js           # 图标、弹窗、格式化、示例数据
 │       └── views/            # flow / classroom / studio / report / practice / review / archive
 ├── server.py                 # 零依赖本地服务：静态托管 + /api/health + /api/openmaic + /api/chat 代理
