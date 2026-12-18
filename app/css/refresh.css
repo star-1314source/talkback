@@ -97,7 +97,9 @@ body::before, body::after { display: none; }
 
 .fx-bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
 .fx-aurora {
-  position: absolute; border-radius: 50%; filter: blur(64px); opacity: .95;
+  /* 不再用 filter: blur()：三块全屏级色块每帧重模糊会把主线程拖到 ~14fps（无 GPU 时近乎卡死）。
+     径向渐变本身已经是软边，去掉滤镜后观感几乎一致，且只走 transform 合成层。 */
+  position: absolute; border-radius: 50%; opacity: .95;
   will-change: transform;
 }
 .fx-aurora.a {
