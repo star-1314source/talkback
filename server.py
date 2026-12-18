@@ -199,7 +199,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return None
 
-    def serve_static(self, rel: str):
+    def serve_static(self, rel: str, head: bool = False):
         rel = rel.split("?", 1)[0]
         if rel in ("", "/"):
             rel = "/index.html"
@@ -219,7 +219,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(raw)
+        if not head:
+            self.wfile.write(raw)
 
     # ---- routes -----------------------------------------------------------
     def do_GET(self):
@@ -244,6 +245,20 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(200, {"url": self.cfg["openmaic"], "alive": openmaic_alive(self.cfg["openmaic"])})
             return
         self.serve_static(path)
+
+    def do_HEAD(self):
+        path = urlparse(self.path).path
+        if path == "/api/health":
+            raw = json.dumps(
+                {"ok": True, "app": "talkback", "version": VERSION}, ensure_ascii=False
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        self.serve_static(path, head=True)
 
     def do_POST(self):
         path = urlparse(self.path).path
