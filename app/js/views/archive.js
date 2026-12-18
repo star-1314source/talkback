@@ -171,7 +171,13 @@ function memoryPanelHTML() {
                 <ul class="mem-ev-list">${ts.length ? ts.map((t) => `<li><span class="muted">${fmtDate(t.createdAt)} · ${esc(t.kind)}</span>${t.quote ? `「${esc(t.quote)}」` : ''}${t.text ? ` ${esc(snip(t.text, 60))}` : ''}${t.detail ? ` → ${esc(t.detail)}` : ''}</li>`).join('') : '<li class="muted">早期记录：未拆分原始证据</li>'}</ul>
               </details>
             </div>
-            <button class="kp-x" type="button" data-del-mem3="${esc(m.id)}" title="忘掉这条">${icon('x')}</button>
+            <div class="tb-del" data-tb-del="${esc(m.id)}">
+              <button class="tb-del-btn" type="button" title="忘掉这条" aria-label="忘掉这条" aria-expanded="false">${icon('trash')}</button>
+              <span class="tb-del-panel">
+                <button class="tb-del-ok" type="button" title="确认忘掉" aria-label="确认忘掉">${icon('check')}</button>
+                <button class="tb-del-no" type="button" title="先留着" aria-label="先留着">${icon('x')}</button>
+              </span>
+            </div>
           </div>`;
         }).join('')}</div>` : `<div class="mem-empty">还没有记忆：讲完一遍课、做完一组题，盲点与误区会自动沉淀到这里。</div>`}
       </div>
@@ -279,6 +285,22 @@ function settingsHTML() {
     </div>`;
 }
 
+// v2.4 · 展开式删除按钮：点外面 / 按 Esc 收回托盘（模块级只绑一次）
+let delDocBound = false;
+function bindDelDoc() {
+  if (delDocBound) return;
+  delDocBound = true;
+  const closeAll = () => document.querySelectorAll('.tb-del.is-open').forEach((w) => {
+    w.classList.remove('is-open');
+    w.querySelector('.tb-del-btn')?.setAttribute('aria-expanded', 'false');
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (e.target && e.target.closest && e.target.closest('.tb-del')) return;
+    closeAll();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAll(); });
+}
+
 export async function render(page, params = {}) {
   const stats = overviewStats();
   const env = getEnv();
@@ -328,7 +350,7 @@ export async function render(page, params = {}) {
       </div>`;
     }).join('') : `
       <div class="card panel">
-        <div class="empty">${icon('studio')}还没有讲解报告。<a href="#/studio" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px">去录制棚讲第一段</a>，或者先<a href="#/report?demo=1" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px">看一份示例报告</a>。</div>
+        <div class="empty fx-empty-report"><div class="fx-folder" data-fx-folder></div>还没有讲解报告。<a href="#/studio" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px">去录制棚讲第一段</a>，或者先<a href="#/report?demo=1" style="color:var(--accent);text-decoration:underline;text-underline-offset:3px">看一份示例报告</a>。</div>
       </div>`}
 
     <div class="sec-head"><h2>全部专题 <span class="count">${state.units.length}</span></h2></div>
@@ -470,11 +492,28 @@ export async function render(page, params = {}) {
     setProfileNote(page.querySelector('#pref-note')?.value || '');
     toast('偏好已保存，会带进下一次出题和讲评');
   });
-  page.querySelectorAll('[data-del-mem3]').forEach((b) => b.addEventListener('click', () => {
-    deleteMemory(b.dataset.delMem3);
-    toast('已忘掉这条记忆');
-    ctx.rerender();
-  }));
+  // v2.4 · 展开式删除按钮：点垃圾桶 → 托盘滑出 ✓ / ✕；点外面或 Esc 收回
+  bindDelDoc();
+  const closeDels = () => page.querySelectorAll('.tb-del.is-open').forEach((w) => {
+    w.classList.remove('is-open');
+    w.querySelector('.tb-del-btn')?.setAttribute('aria-expanded', 'false');
+  });
+  page.querySelectorAll('[data-tb-del]').forEach((wrap) => {
+    const btn = wrap.querySelector('.tb-del-btn');
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const next = !wrap.classList.contains('is-open');
+      closeDels();
+      wrap.classList.toggle('is-open', next);
+      btn.setAttribute('aria-expanded', String(next));
+    });
+    wrap.querySelector('.tb-del-ok').addEventListener('click', () => {
+      deleteMemory(wrap.dataset.tbDel);
+      toast('已忘掉这条记忆');
+      ctx.rerender();
+    });
+    wrap.querySelector('.tb-del-no').addEventListener('click', closeDels);
+  });
   page.querySelectorAll('[data-resolve]').forEach((b) => b.addEventListener('click', () => {
     resolveMemoryConflict(b.dataset.resolve);
     toast('已采纳新说法，旧说法移出');

@@ -148,8 +148,31 @@ function initShell() {
 
   const themeBtn = document.getElementById('btn-theme');
   themeBtn.addEventListener('click', () => {
-    setSetting('theme', state.settings.theme === 'dark' ? 'light' : 'dark');
-    applyTheme();
+    const next = state.settings.theme === 'dark' ? 'light' : 'dark';
+    const apply = () => { setSetting('theme', next); applyTheme(); };
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // v2.4 · 主题切换圆形揭示：新主题从按钮位置像墨滴一样晕开（View Transitions，渐进增强）
+    if (document.startViewTransition && !reduce) {
+      const r = themeBtn.getBoundingClientRect();
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      const rad = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+      const root = document.documentElement;
+      root.style.setProperty('--vt-x', `${x.toFixed(1)}px`);
+      root.style.setProperty('--vt-y', `${y.toFixed(1)}px`);
+      root.style.setProperty('--vt-r', `${rad.toFixed(1)}px`);
+      root.classList.add('tb-vt');
+      try {
+        const vt = document.startViewTransition(apply);
+        if (vt && vt.finished && vt.finished.finally) vt.finished.finally(() => root.classList.remove('tb-vt'));
+        else setTimeout(() => root.classList.remove('tb-vt'), 900);
+      } catch (e) {
+        root.classList.remove('tb-vt');
+        apply();
+      }
+    } else {
+      apply();
+    }
   });
   const helpBtn = document.getElementById('btn-help');
   helpBtn.innerHTML = icon('help');

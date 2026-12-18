@@ -41,6 +41,31 @@ export function initBackdrop() {
   // 侧栏品牌字标：入场时做一次乱码解码
   const brandEn = document.querySelector('.brand-en');
   if (brandEn) scrambleText(brandEn, 760);
+
+  // v2.4 · 侧栏接近感应（Rare UI · Proximity）：指针靠近哪一项，哪一项就轻轻抬头
+  const rail = document.querySelector('.rail');
+  if (rail && finePointer() && !reduced()) {
+    let raf = 0;
+    let py = 0;
+    const mobile = window.matchMedia('(max-width: 780px)');
+    const paint = () => {
+      raf = 0;
+      if (mobile.matches) return;
+      rail.querySelectorAll('.nav-item').forEach((el) => {
+        const r = el.getBoundingClientRect();
+        const d = Math.abs(py - (r.top + r.height / 2));
+        const k = Math.max(0, 1 - d / 150);
+        el.style.setProperty('--prox', (k * k * (3 - 2 * k)).toFixed(3));
+      });
+    };
+    rail.addEventListener('pointermove', (e) => {
+      py = e.clientY;
+      if (!raf) raf = requestAnimationFrame(paint);
+    }, { passive: true });
+    rail.addEventListener('pointerleave', () => {
+      rail.querySelectorAll('.nav-item').forEach((el) => el.style.setProperty('--prox', '0'));
+    }, { passive: true });
+  }
 }
 
 /* ---------------- 点击火花（ReactBits · Click Spark） ---------------- */
@@ -261,39 +286,75 @@ function setupTilt(root) {
   });
 }
 
-/* ---------------- 数字滚动（ReactBits · Count Up） ---------------- */
+/* ---------------- 数字滚轮（Rare UI · Animated Counter） ----------------
+   把 0–9 十个数竖着叠进一个 1em 高的遮罩窗口里，滚到目标数字再落定；
+   遮罩上下各留 22% 的空气，静止的数字看起来仍是实心的。 */
+function makeOdoDigit(digit, idx) {
+  const odo = document.createElement('span');
+  odo.className = 'odo';
+  odo.setAttribute('aria-hidden', 'true');
+  const track = document.createElement('span');
+  track.className = 'odo-track';
+  track.style.setProperty('--n', String(digit));
+  track.style.setProperty('--d', `${Math.min(idx * 85, 560)}ms`);
+  for (let n = 0; n <= 9; n++) {
+    const cell = document.createElement('i');
+    cell.textContent = String(n);
+    track.appendChild(cell);
+  }
+  odo.appendChild(track);
+  return odo;
+}
+
+function buildOdometer(el) {
+  if (el.dataset.odoBuilt || !/\d/.test(el.textContent || '')) return;
+  el.dataset.odoLabel = (el.textContent || '').replace(/\s+/g, ' ').trim();
+  let idx = 0;
+  const walk = (node) => {
+    Array.from(node.childNodes).forEach((kid) => {
+      if (kid.nodeType === Node.TEXT_NODE) {
+        const val = kid.nodeValue || '';
+        if (!/\d/.test(val)) return;
+        const frag = document.createDocumentFragment();
+        val.split(/(\d+)/).forEach((part) => {
+          if (!part) return;
+          if (/^\d+$/.test(part)) {
+            for (const ch of part) frag.appendChild(makeOdoDigit(Number(ch), idx++));
+          } else {
+            frag.appendChild(document.createTextNode(part));
+          }
+        });
+        node.replaceChild(frag, kid);
+      } else if (kid.nodeType === Node.ELEMENT_NODE && !kid.classList.contains('odo')) {
+        walk(kid);
+      }
+    });
+  };
+  walk(el);
+  if (!idx) { delete el.dataset.odoLabel; return; }
+  el.dataset.odoBuilt = '1';
+  el.setAttribute('aria-label', el.dataset.odoLabel);
+}
+
 function setupCount(root) {
   if (reduced()) return;
   root.querySelectorAll('.stat-num, .sum-num').forEach((el) => {
-    const node = Array.from(el.childNodes).find((n) => n.nodeType === Node.TEXT_NODE && /\d/.test(n.nodeValue || ''));
-    if (!node) return;
-    const m = (node.nodeValue || '').match(/^(\s*)(\d+)(.*)$/);
-    if (!m) return;
-    const target = Number(m[2]);
-    if (!target || target > 100000) return;
-    const pre = m[1];
-    const post = m[3];
-    let started = false;
-    const run = () => {
-      if (started) return;
-      started = true;
-      const dur = 850;
-      const t0 = performance.now();
-      const step = (t) => {
-        const p = Math.min(1, (t - t0) / dur);
-        const eased = 1 - Math.pow(1 - p, 4);
-        node.nodeValue = pre + Math.round(target * eased) + post;
-        if (p < 1) requestAnimationFrame(step);
-        else node.nodeValue = pre + target + post;
-      };
-      requestAnimationFrame(step);
-    };
+    buildOdometer(el);
+    if (!el.dataset.odoBuilt || el.dataset.odoArmed) return;
+    el.dataset.odoArmed = '1';
+    const roll = () => el.querySelectorAll('.odo-track').forEach((t) => t.classList.add('is-rolling'));
+    const r = el.getBoundingClientRect();
+    const vh = window.innerHeight || 800;
+    if (r.top < vh * 0.96 && r.bottom > 0) {
+      requestAnimationFrame(() => requestAnimationFrame(roll));
+      return;
+    }
     const io = new IntersectionObserver((entries) => {
       if (entries.some((en) => en.isIntersecting)) {
+        roll();
         io.disconnect();
-        run();
       }
-    }, { threshold: 0.35 });
+    }, { threshold: 0.3 });
     io.observe(el);
     observers.push(io);
   });
@@ -367,6 +428,385 @@ function decorateHero(root) {
   }
 }
 
+/* ==========================================================================
+   v2.4 · 稀有交互层（Rare UI 抄作业，零依赖原生重写）
+   ========================================================================== */
+const escHTML = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/* ---------------- 分段控件果冻滑块（Rare UI · Gooey Nav 的果冻感） ---------------- */
+function setupSegJelly(root) {
+  root.querySelectorAll('.seg').forEach((seg) => {
+    if (seg.dataset.fxJelly) return;
+    seg.dataset.fxJelly = '1';
+    seg.classList.add('fx-jelly');
+    const blob = document.createElement('span');
+    blob.className = 'seg-blob';
+    blob.setAttribute('aria-hidden', 'true');
+    seg.prepend(blob);
+    let first = true;
+    const place = (squash) => {
+      const on = seg.querySelector('button.on');
+      if (!on) { blob.style.opacity = '0'; return; }
+      const sr = seg.getBoundingClientRect();
+      const br = on.getBoundingClientRect();
+      blob.style.opacity = '1';
+      blob.style.left = `${(br.left - sr.left - seg.clientLeft).toFixed(2)}px`;
+      blob.style.top = `${(br.top - sr.top - seg.clientTop).toFixed(2)}px`;
+      blob.style.width = `${br.width.toFixed(2)}px`;
+      blob.style.height = `${br.height.toFixed(2)}px`;
+      if (first) {
+        blob.style.transition = 'none';
+        first = false;
+        requestAnimationFrame(() => { blob.style.transition = ''; });
+      } else if (squash && !reduced()) {
+        blob.animate(
+          [{ transform: 'scale(1, 1)' }, { transform: 'scale(1.09, .8)' }, { transform: 'scale(1, 1)' }],
+          { duration: 460, easing: 'cubic-bezier(.22, 1.3, .36, 1)' },
+        );
+      }
+    };
+    requestAnimationFrame(() => place(false));
+    const mo = new MutationObserver(() => place(true));
+    mo.observe(seg, { subtree: true, attributes: true, attributeFilter: ['class'] });
+    observers.push(mo);
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => place(false));
+      ro.observe(seg);
+      observers.push(ro);
+    }
+  });
+}
+
+/* ---------------- 滚动进度胶囊 → 章节菜单（Rare UI · Scroll Progress） ---------------- */
+let pillTeardown = null;
+
+function cleanHeadingLabel(el, sel) {
+  const node = el.querySelector(sel);
+  if (!node) return '';
+  const clone = node.cloneNode(true);
+  clone.querySelectorAll('.count, svg, .ico, small').forEach((x) => x.remove());
+  return (clone.textContent || '').replace(/\s+/g, ' ').trim();
+}
+
+function setupScrollPill(root) {
+  if (pillTeardown) { try { pillTeardown(); } catch (e) { /* noop */ } pillTeardown = null; }
+  document.querySelectorAll('.fx-prog').forEach((n) => n.remove());
+
+  const picks = [];
+  root.querySelectorAll('.page-head, .hero, .composer, .sec-head').forEach((el) => {
+    let label = '';
+    if (el.classList.contains('hero')) label = cleanHeadingLabel(el, '.hero-title') || '开篇';
+    else if (el.classList.contains('page-head')) label = cleanHeadingLabel(el, '.page-title');
+    else if (el.classList.contains('composer')) label = cleanHeadingLabel(el, '.composer-head h2');
+    else label = cleanHeadingLabel(el, 'h2, h3');
+    if (!label) return;
+    label = label.replace(/[，。,.!！?？、\s]+$/g, '').slice(0, 15);
+    if (!label) return;
+    if (picks.length && picks[picks.length - 1].label === label) return;
+    picks.push({ el, label });
+  });
+  if (picks.length < 2) return;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'fx-prog';
+  wrap.dataset.open = '0';
+  wrap.innerHTML = `
+    <div class="fx-prog-surface">
+      <button class="fx-prog-pill" type="button" aria-expanded="false" aria-label="页面章节导航">
+        <svg class="fx-prog-ring" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" class="ring-bg"></circle>
+          <circle cx="12" cy="12" r="9" class="ring-arc"></circle>
+        </svg>
+        <span class="fx-prog-label"></span>
+      </button>
+      <ul class="fx-prog-menu" aria-label="页面章节">
+        ${picks.map((p, i) => `<li style="--i:${i}"><button type="button" data-prog-i="${i}"><i></i><span>${escHTML(p.label)}</span></button></li>`).join('')}
+      </ul>
+    </div>`;
+  document.body.appendChild(wrap);
+
+  const surface = wrap.querySelector('.fx-prog-surface');
+  const pill = wrap.querySelector('.fx-prog-pill');
+  const labelEl = wrap.querySelector('.fx-prog-label');
+  const menu = wrap.querySelector('.fx-prog-menu');
+  const arc = wrap.querySelector('.ring-arc');
+  const C = 2 * Math.PI * 9;
+  arc.style.strokeDasharray = `${C.toFixed(2)}`;
+  arc.style.strokeDashoffset = `${C.toFixed(2)}`;
+
+  let open = false;
+  let activeIdx = -1;
+  let cur = 0;
+  let target = 0;
+  let rafProg = 0;
+  let scrollRaf = 0;
+
+  const refreshSizes = () => {
+    const w = open ? menu.offsetWidth : pill.offsetWidth;
+    const h = open ? menu.offsetHeight : pill.offsetHeight;
+    if (w) surface.style.setProperty('--w', `${w}px`);
+    if (h) surface.style.setProperty('--h', `${h}px`);
+    surface.style.setProperty('--rad', open ? '22px' : '999px');
+  };
+
+  const setOpen = (next) => {
+    if (open === next) return;
+    open = next;
+    wrap.dataset.open = open ? '1' : '0';
+    pill.setAttribute('aria-expanded', String(open));
+    refreshSizes();
+  };
+
+  const getMax = () => Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+  const tick = () => {
+    rafProg = 0;
+    const diff = target - cur;
+    if (Math.abs(diff) < 0.0015) cur = target;
+    else { cur += diff * 0.16; rafProg = requestAnimationFrame(tick); }
+    arc.style.strokeDashoffset = `${(C * (1 - cur)).toFixed(2)}`;
+  };
+  const kick = () => { if (!rafProg) rafProg = requestAnimationFrame(tick); };
+
+  const measure = () => {
+    scrollRaf = 0;
+    target = Math.min(1, Math.max(0, window.scrollY / getMax()));
+    kick();
+    const anchor = window.innerHeight * 0.36;
+    let idx = 0;
+    for (let i = 0; i < picks.length; i++) {
+      if (picks[i].el.getBoundingClientRect().top <= anchor) idx = i;
+    }
+    if (target > 0.992) idx = picks.length - 1;
+    if (idx !== activeIdx) {
+      activeIdx = idx;
+      labelEl.textContent = picks[idx].label;
+      labelEl.classList.remove('is-swap');
+      void labelEl.offsetWidth;
+      labelEl.classList.add('is-swap');
+      menu.querySelectorAll('button').forEach((b, i) => {
+        b.classList.toggle('is-on', i === idx);
+        if (i === idx) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+      });
+    }
+  };
+  const onScroll = () => { if (!scrollRaf) scrollRaf = requestAnimationFrame(measure); };
+
+  pill.addEventListener('click', (e) => { e.stopPropagation(); setOpen(!open); });
+  menu.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-prog-i]');
+    if (!b) return;
+    const p = picks[Number(b.dataset.progI)];
+    setOpen(false);
+    activeIdx = -1;
+    p.el.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' });
+    setTimeout(measure, 80);
+  });
+  const onDocDown = (e) => { if (open && !wrap.contains(e.target)) setOpen(false); };
+  const onKey = (e) => { if (e.key === 'Escape' && open) setOpen(false); };
+  document.addEventListener('pointerdown', onDocDown);
+  document.addEventListener('keydown', onKey);
+  window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', onScroll, { passive: true });
+
+  let ro = null;
+  if (typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver(() => refreshSizes());
+    ro.observe(pill);
+    ro.observe(menu);
+  }
+  refreshSizes();
+  measure();
+  cur = target;
+  kick();
+
+  pillTeardown = () => {
+    window.removeEventListener('scroll', onScroll);
+    window.removeEventListener('resize', onScroll);
+    document.removeEventListener('pointerdown', onDocDown);
+    document.removeEventListener('keydown', onKey);
+    if (ro) ro.disconnect();
+    if (rafProg) cancelAnimationFrame(rafProg);
+    if (scrollRaf) cancelAnimationFrame(scrollRaf);
+    wrap.remove();
+  };
+}
+
+/* ---------------- 文件夹空状态（Rare UI · Folder Component） ---------------- */
+const FOLDER_FLAP = 'M0 25C0 11.1929 11.1929 0 25 0H136.084C143.044 0 149.689 2.90139 154.42 8.00608L178.08 33.5343C182.811 38.639 189.456 41.5404 196.416 41.5404H296C309.807 41.5404 321 52.7333 321 66.5404V216C321 229.807 309.807 241 296 241H25C11.1929 241 0 229.807 0 216V25Z';
+
+function setupFolders(root) {
+  root.querySelectorAll('[data-fx-folder]').forEach((host) => {
+    if (host.dataset.fxBuilt) return;
+    host.dataset.fxBuilt = '1';
+    const card = (cls) => `<span class="fx-folder-card ${cls}"><i></i><i></i><i></i><i></i></span>`;
+    host.innerHTML = `
+      <button class="fx-folder-btn" type="button" aria-label="打开报告文件夹" aria-pressed="false">
+        <span class="fx-folder-back"></span>
+        ${card('c1')}${card('c2')}${card('c3')}
+        <svg class="fx-folder-flap" viewBox="0 0 321 241" fill="none" aria-hidden="true"><path d="${FOLDER_FLAP}"></path></svg>
+      </button>`;
+    const btn = host.querySelector('.fx-folder-btn');
+    const toggle = (force) => {
+      const next = typeof force === 'boolean' ? force : !host.classList.contains('is-open');
+      host.classList.toggle('is-open', next);
+      btn.setAttribute('aria-pressed', String(next));
+    };
+    btn.addEventListener('click', () => toggle());
+    if (finePointer()) host.addEventListener('pointerleave', () => toggle(false));
+  });
+}
+
+/* ---------------- 重力标题字（Rare UI · Gravity Letters） ----------------
+   点朱砂印章（触屏点标题），字受重力落下、互相堆叠；再点一次回到原位。 */
+function setupGravity(root) {
+  const hero = root.querySelector('.hero');
+  const title = hero && hero.querySelector('.hero-title');
+  const seal = hero && hero.querySelector('.hero-seal');
+  if (!hero || !title || !seal || seal.dataset.fxGrav) return;
+  seal.dataset.fxGrav = '1';
+
+  let fallen = false;
+  let restoring = false;
+  let chars = [];
+  let raf = 0;
+  let autoRestore = 0;
+  let titleH = 0;
+
+  const restore = () => {
+    if (!fallen) return;
+    fallen = false;
+    restoring = true;
+    cancelAnimationFrame(raf);
+    raf = 0;
+    clearTimeout(autoRestore);
+    hero.classList.remove('is-fallen');
+    const list = chars;
+    const th = titleH;
+    chars = [];
+    list.forEach((c, i) => {
+      c.el.style.transition = `transform .72s cubic-bezier(.16, 1, .3, 1) ${Math.min(i * 24, 250)}ms`;
+      c.el.style.transform = 'translate(0px, 0px) rotate(0deg)';
+    });
+    setTimeout(() => {
+      list.forEach(({ el }) => {
+        el.classList.remove('fx-grav');
+        ['position', 'left', 'top', 'width', 'height', 'margin', 'overflow', 'transition', 'transform', 'z-index'].forEach((p) => el.style.removeProperty(p));
+      });
+      title.style.removeProperty('height');
+      titleH = th;
+      restoring = false;
+    }, 1060);
+  };
+
+  const fall = () => {
+    if (reduced() || fallen || restoring) return;
+    const inners = Array.from(title.querySelectorAll('.m-char-in'));
+    if (inners.length < 2) return;
+    fallen = true;
+    const tr = title.getBoundingClientRect();
+    titleH = tr.height;
+    title.style.height = `${Math.round(tr.height)}px`;
+    hero.classList.add('is-fallen');
+
+    const W = tr.width;
+    const FLOOR = tr.height + 6;
+    const COL = 10;
+    const cols = Math.max(1, Math.ceil(W / COL));
+    const floor = new Array(cols).fill(FLOOR);
+    const G = 2600;
+
+    // 先全部量完再改绝对定位：否则前一个字脱离文档流后，后面的字会先回流、量到错位。
+    // 标题里的「才算学会」包在 <em> 里（em 自己是 position:relative），
+    // 所以 left/top 要按各自 offsetParent 的坐标系换算，渲染位置才和物理坐标一致。
+    const spots = inners.map((inner) => {
+      const outer = inner.parentElement;
+      const r = outer.getBoundingClientRect();
+      const op = outer.offsetParent;
+      const opr = op ? op.getBoundingClientRect() : tr;
+      return {
+        outer,
+        x: r.left - tr.left,
+        y: r.top - tr.top,
+        w: r.width,
+        h: r.height,
+        lx: r.left - opr.left,
+        ly: r.top - opr.top,
+      };
+    });
+
+    chars = spots.map(({ outer, x, y, w, h, lx, ly }) => {
+      outer.classList.add('fx-grav');
+      outer.style.position = 'absolute';
+      outer.style.left = `${lx.toFixed(1)}px`;
+      outer.style.top = `${ly.toFixed(1)}px`;
+      outer.style.width = `${w.toFixed(1)}px`;
+      outer.style.height = `${h.toFixed(1)}px`;
+      outer.style.margin = '0';
+      outer.style.overflow = 'visible';
+      return {
+        el: outer, x, y, w, h, hx: x, hy: y,
+        // 印章一按像震了一下：先轻轻向上弹起、带点横向散开，再被重力拉回来堆好
+        vx: (Math.random() - 0.5) * 520,
+        vy: -(140 + Math.random() * 380),
+        a: 0,
+        va: (Math.random() - 0.5) * 6,
+        rest: false,
+      };
+    });
+
+    let last = performance.now();
+    const tick = (now) => {
+      const dt = Math.min(0.032, Math.max(0.001, (now - last) / 1000));
+      last = now;
+      let alive = false;
+      for (const c of chars) {
+        if (c.rest) continue;
+        alive = true;
+        c.vy += G * dt;
+        c.x += c.vx * dt;
+        c.y += c.vy * dt;
+        c.a += c.va * dt;
+        if (c.x < 0) { c.x = 0; c.vx = Math.abs(c.vx) * 0.4; }
+        if (c.x + c.w > W) { c.x = W - c.w; c.vx = -Math.abs(c.vx) * 0.4; }
+        // 只取字身「实体」部分落脚（左右各缩 16%）：相邻字的边界列就不会互相垫高、连锁堆成塔
+        const inset = Math.min(c.w * 0.16, 14);
+        const c0 = Math.max(0, Math.min(cols - 1, Math.floor((c.x + inset) / COL)));
+        const c1 = Math.max(c0, Math.min(cols - 1, Math.floor((c.x + c.w - inset) / COL)));
+        let ground = FLOOR;
+        for (let k = c0; k <= c1; k++) if (floor[k] < ground) ground = floor[k];
+        const bottom = c.y + c.h;
+        if (bottom >= ground) {
+          if (c.vy > 300) {
+            c.y = ground - c.h;
+            c.vy = -c.vy * 0.26;
+            c.vx *= 0.55;
+            c.va *= 0.5;
+          } else {
+            c.y = ground - c.h;
+            c.a = Math.max(-15, Math.min(15, c.a));
+            c.vx = 0; c.vy = 0; c.va = 0;
+            c.rest = true;
+            for (let k = c0; k <= c1; k++) floor[k] = Math.min(floor[k], c.y);
+          }
+        }
+        c.el.style.transform = `translate(${(c.x - c.hx).toFixed(1)}px, ${(c.y - c.hy).toFixed(1)}px) rotate(${c.a.toFixed(1)}deg)`;
+      }
+      if (alive) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame((t) => { last = t; tick(t); });
+    autoRestore = setTimeout(() => { if (fallen) restore(); }, 15000);
+  };
+
+  seal.addEventListener('click', (e) => {
+    e.preventDefault();
+    if (fallen) restore(); else fall();
+  });
+  title.addEventListener('click', () => {
+    if (fallen) { restore(); return; }
+    if (!finePointer()) fall();
+  });
+}
+
 /* ---------------- 每次渲染后的统一入口 ---------------- */
 export function initMotion(root) {
   if (!root) return;
@@ -386,4 +826,8 @@ export function initMotion(root) {
   setupMagnetic(root);
   setupTilt(root);
   setupCount(root);
+  setupSegJelly(root);
+  setupScrollPill(root);
+  setupFolders(root);
+  setupGravity(root);
 }
