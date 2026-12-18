@@ -119,6 +119,22 @@ OpenMAIC 的课堂存在 PostgreSQL 的 `document_stages`（名称 / 时间）�
 
 ## 5. 启动顺序与端口
 
+### 5.1 一键后台守护（推荐）
+
+整套服务已经收编成一个后台程序：**`桌面/qiao/学习中枢后台/`**（说明见该目录 `README.md`，主程序 `hubd.py`，纯 Python 标准库、无窗口后台运行）。
+
+| 双击文件 | 作用 |
+| --- | --- |
+| `启动学习中枢.bat` | 在后台按顺序拉起下表 1–6 全部组件（含 PostgreSQL 与自动同步守护），全部就绪后打开讲回去页面；自动接管之前手动启动的同端口进程 |
+| `停止学习中枢.bat` | 按依赖倒序停止全部服务并退出守护（PostgreSQL 优雅关闭） |
+| `重启学习中枢.bat` | 停止后重新启动并打开页面 |
+| `查看学习中枢状态.bat` | 看守护状态、每个服务 PID / 重启次数 / 实时健康 |
+| `开启开机自启.bat` / `关闭开机自启.bat` | 登录后是否自动拉起（默认未开启） |
+
+守护会每 3 秒巡检：服务退出自动重启，健康检查连续 5 次失败才重启；日志在 `学习中枢后台/logs/`。命令行等价：`python hubd.py start --open | stop | status | restart | logs <服务名>`。
+
+### 5.2 手动分步（守护内部也是按这个顺序）
+
 | 顺序 | 服务 | 端口 | 命令 / 方式 |
 | --- | --- | --- | --- |
 | 1 | 本地嵌入服务（可选，想用 DeepTutor RAG 就要） | 8011 | `DeepTutor/.venv/Scripts/python.exe scripts/hub_local_embed.py --port 8011` |
@@ -168,6 +184,7 @@ OpenMAIC 的课堂存在 PostgreSQL 的 `document_stages`（名称 / 时间）�
 
 | 现象 | 检查 |
 | --- | --- |
+| 启动守护后某个服务一直「等待自动重启」 | `python hubd.py logs <服务名>` 看它的日志；修复后守护会自动重试，无需重启守护 |
 | 档案页提示「连接失败」 | DeepTutor 后端是否在 8001 端口运行；点「检测连接」看 `/api/hub/health` 是否返回 `app: "deeptutor-hub"` |
 | 同步成功但 `status: raw_only` | DeepTutor 是否配置了嵌入；本地嵌入服务 8011 是否在线；配好后重同步 |
 | 出题 / 讲评没有用到中枢（`usedHub` 为 false） | 该专题是否已同步；`/api/hub/context?unitId=…` 是否返回数据；浏览器控制台是否有跨域错误（DeepTutor 默认允许本机来源） |

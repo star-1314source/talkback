@@ -172,6 +172,7 @@ v2.2 不再只是「参考 DeepTutor 的机制」，而是把本机跑着的 [De
 - **数据落到 DeepTutor 哪里**：每个专题变成 DeepTutor 知识库（6 类 Markdown 文档：知识清单与掌握情况、课程资料、笔记、报告、错题），同时写三层记忆（L1 证据 → L2 `talkback.md` 盲点 / 误区 → L3 偏好）和笔记本「讲回去 · 错题本」；掌握度（门槛 / 保持测试）和错题快照也记在中枢索引里。
 - **OpenMAIC → DeepTutor（每节课自动同步回去）**：`scripts/hub-watch.mjs` 守护进程每 15 秒扫描 OpenMAIC 的课堂表，新生成或更新过的课堂自动整理成大纲 / 逐幕讲义 / 要点笔记 / 课堂文字稿推送给 DeepTutor；`启动OpenMAIC.bat` 会自动启动它（单实例锁，DeepTutor 没开时安静等待重试）。标题和某个专题高度相似时会自动并入该专题知识库。
 - **DeepTutor → 其他项目（统一读取）**：`GET /api/hub/context?unitId=&q=` 返回知识库命中（优先 DeepTutor RAG，不可用时降级词法检索）、L2 记忆条目（带引用）、L3 偏好、掌握度和错题；`GET /api/hub/export` 可导出专题；`GET /api/hub/units` 总览。TalkBack 的写题和讲评会先拉这份上下文，再与本地资料 / 记忆 / 画像合并后交给模型。
+- **一键后台守护**：整套服务（PostgreSQL、OpenMAIC、嵌入、DeepTutor 前后端、讲回去、自动同步）可用 `桌面/qiao/学习中枢后台/启动学习中枢.bat` 一键在后台启停，崩溃自动重启，状态 / 日志集中查看（见该目录 `README.md`）。
 - **降级**：DeepTutor 没开、没配嵌入模型都不影响讲回去正常使用——自动同步静默跳过并等下次重试；DeepTutor 的知识库没嵌入时退化为 `raw_only`，检索走镜像词法兜底。
 
 完整架构、接口表、存储位置、启动顺序与排查见 **[docs/DeepTutor学习中枢.md](docs/DeepTutor学习中枢.md)**；DeepTutor 仓库内对应说明是 `docs-for-dev/HUB.md`。
