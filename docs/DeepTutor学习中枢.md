@@ -75,14 +75,17 @@ OpenMAIC 的课堂存在 PostgreSQL 的 `document_stages`（名称 / 时间）�
 - 入口：`app/js/hub.js` 的 `scheduleAutoSync()`，由 `store.js` 的保存钩子 `setPersistHook` 触发——任何走 `save()` / `saveNow()` 的本地保存（新增 / 更新讲回去报告、交卷、错题订正、新增 / 删除记忆、知识清单 / 资料 / 笔记 / 标题改动、偏好设置…）都会通知它。
 - 节奏：安静 **2.5 秒**后（`debounce`）执行；若上一次推送还没完，再等一拍。
 - **内容签名去重**：推送前用 `buildSnapshot()` 的内容做签名，与上次成功推送的 `state.hub.lastSig` 相同就直接跳过——没有真正变化不会反复打接口。
-- 失败静默：DeepTutor 没开或报错时只把原因记在 `state.hub.autoError`（档案页卡片会提示“上次没连上，下次保存时自动重试”），不影响本地保存，下一次保存会再试。
+- 失败静默：DeepTutor 没开或报错时只把原因记在 `state.hub.autoError`（档案页卡片会提示“上次没连上，稍后自动重试”），不影响本地保存。
+- **打开页面自动补推**：`startAutoSync()` 在 `app.js` 启动时立即检查一次——之前没推过的、上次推送失败的、或换浏览器 / 清缓存后重新打开的数据，不用点「立即同步」也会自动补上；`online`、窗口重新获得焦点、页面重新可见时也会顺便检查（内容签名没变就直接跳过，开销很小）。
+- **失败自动重试**：推送失败会清空 `lastSig`（避免被“签名没变”挡住），并在 15 秒 → 30 秒 → 60 秒（封顶）后自动重试，成功后清零；期间页面一直开着就不用手动干预。
 - 开关：档案页「DeepTutor 学习中枢」卡片里的 **自动同步** 复选框（`state.settings.hubAuto`，默认开启）。关掉后仍可手动点「同步全部专题到 DeepTutor」。
 - 手动同步成功后也会更新 `lastSig`，不会立刻被自动同步再推一遍。
 
 ### 3.2 OpenMAIC → DeepTutor：`scripts/hub-watch.mjs` 守护进程
 
-- 每 `--interval` 秒（默认 15 秒）查询 OpenMAIC 的课堂表，对比 `data/deeptutor-hub-sync.json` 里每节课上次同步时的 `updated_at`：
+- 每 `--interval` 秒（默认 15 秒）查询 OpenMAIC 的课堂表，对比 `data/deeptutor-hub-sync.json` 里每节课上次同步时的 `updated_at` 与修订号 `rev`（`document_stage_revision`）：
   - **新生成 / 有更新**的课 → 整理载荷 → `POST /api/hub/ingest/openmaic` → 成功后写状态；
+  - 只改了某一幕场景、`updated_at` 没动的编辑，靠 `rev` 变化也能被发现（旧库没有修订号表时退回只看 `updated_at`）；
   - 没变化的课 → 跳过（不重复推）；
   - 已删除的课 → 移出状态；
   - 失败 → 不写状态，下一轮自动重试。
@@ -172,6 +175,7 @@ OpenMAIC 的课堂存在 PostgreSQL 的 `document_stages`（名称 / 时间）�
 | --- | --- | --- |
 | `_tb_hub_e2e.mjs` | 档案页学习中枢卡片 → 检测连接 → 手动同步；DeepTutor 知识库 `indexed`、掌握度快照（2 要点 / 1 过门槛 / 平均 68.5）、RAG 命中、L2/L3、错题本、`mergedContext` 合并与类型契约；390px 无横向溢出；0 控制台错误 | 31/31 PASS |
 | `_tb_hub_autosync.mjs` | 新增记忆后不点按钮自动推送（`lastResult.auto=true`、DeepTutor 可见）；内容没变不重复推；关闭开关后不推；重新开启自动补推 | 11/11 PASS |
+| `_tb_hub_bootsync.mjs` | 打开页面不做任何点击 / 保存就自动补推；内容没变时刷新不重复推；推送失败后自动重试成功（15 秒后）；页面无脚本报错 | 8/8 PASS |
 | `_tb_hub_practice.mjs` | 写题页真实触发 AI 出题：先请求 `/api/hub/context?unitId=…`，提示词里出现 `DeepTutor · 文档`、`【DeepTutor 学习中枢】`、`【DeepTutor 长期画像】`；`askFeedback` 用同一套合并上下文出五维评分与追问 | 9/9 PASS |
 | `node OpenMAIC/scripts/hub-export.mjs --all` | 把 OpenMAIC 现有 30 节课全部推送进 DeepTutor | 30/30 indexed，0 失败 |
 | `node OpenMAIC/scripts/hub-watch.mjs --once` | 自动同步首轮状态初始化；之后改任一课堂的 `updated_at`，5 秒内被自动检测推送；单实例锁生效 | 通过（日志见 `OpenMAIC/data/deeptutor-hub-sync.log`） |

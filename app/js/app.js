@@ -1,6 +1,7 @@
 // 讲回去 TalkBack · 入口：路由、导航栏、主题、帮助
 import { load, state, setSetting, dueCards } from './store.js';
 import { initEnv } from './ai.js';
+import { startAutoSync } from './hub.js';
 import { icon, $, esc, modal, toast } from './util.js';
 import { ctx } from './ctx.js';
 import * as flow from './views/flow.js';
@@ -171,6 +172,7 @@ async function boot() {
     setTimeout(() => toast('建议双击项目里的 start.bat 启动本地服务，体验更完整', 'err', 5000), 600);
   }
   await render();
+  startAutoSync();
 }
 
 boot();

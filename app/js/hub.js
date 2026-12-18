@@ -198,6 +198,23 @@ export async function mergedContext(unit, query, { localKb = [], localMemory = [
 // 等安静 2.5 秒自动把变化推给 DeepTutor；内容签名没变或中枢没开时什么都不做。
 let _autoTimer = null;
 let _autoRunning = false;
+let _retryTimer = null;
+let _retryDelay = 15000;
+
+function _clearRetry() {
+  if (_retryTimer) { clearTimeout(_retryTimer); _retryTimer = null; }
+  _retryDelay = 15000;
+}
+
+function _scheduleRetry() {
+  if (_retryTimer || typeof setTimeout !== 'function') return;
+  const delay = _retryDelay;
+  _retryDelay = Math.min(_retryDelay * 2, 60000);
+  _retryTimer = setTimeout(() => {
+    _retryTimer = null;
+    void autoSyncNow();
+  }, delay);
+}
 
 export async function autoSyncNow({ force = false, timeoutMs = 60000 } = {}) {
   if (!state.settings || state.settings.hubAuto === false) return null;
@@ -211,11 +228,14 @@ export async function autoSyncNow({ force = false, timeoutMs = 60000 } = {}) {
     const url = hubUrl();
     const data = await pushToDeepTutor({ url, snapshot, timeoutMs, silent: true });
     state.hub.autoSyncedAt = Date.now();
+    _clearRetry();
     saveNow();
     return data;
   } catch (e) {
-    // 中枢没开、或临时出错：静默记下原因，等下一次学习数据变化再试
-    state.hub = { ...(state.hub || {}), autoError: { at: Date.now(), message: String(e?.message || e).slice(0, 160) } };
+    // 中枢没开、或临时出错：静默记下原因并清掉已同步签名（确保重试不会被“签名没变”跳过），
+    // 稍后自动重试（15s → 30s → 60s 封顶）
+    state.hub = { ...(state.hub || {}), lastSig: null, autoError: { at: Date.now(), message: String(e?.message || e).slice(0, 160) } };
+    _scheduleRetry();
     return null;
   } finally {
     _autoRunning = false;
@@ -238,3 +258,17 @@ export function cancelAutoSync() {
 }
 
 setPersistHook(() => scheduleAutoSync());
+
+/** 页面打开时自动补推：上次没推完 / 推送失败 / 在新浏览器打开，都会直接补上，不用点「立即同步」 */
+export function startAutoSync() {
+  void autoSyncNow();
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('online', () => { void autoSyncNow(); });
+    window.addEventListener('focus', () => { void autoSyncNow(); });
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') void autoSyncNow();
+    });
+  }
+}
