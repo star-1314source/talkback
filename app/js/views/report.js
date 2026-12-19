@@ -1,6 +1,7 @@
 // 反馈报告：AI 学生听完之后说了什么
 import { state, getReport, getUnit, deleteReport, updateReportAnswer, getVideo } from '../store.js';
 import { gradeAnswer, aiReady, normalizeFeedback } from '../ai.js';
+import { getClass as getPptClass, openSlideViewer, coverageMeta } from '../ppt.js';
 import {
   icon, esc, toast, modal, confirmDialog, ring, fmtDur, fmtDate, fmtClock, speak, download,
   PERSONAS, INTENSITIES, SCORE_DIMS, DEMO_TRANSCRIPT, DEMO_FEEDBACK, fixVideoDuration,
@@ -46,7 +47,7 @@ function gradeHTML(ans) {
     </div>`;
 }
 
-function qCardHTML(q, i, ans) {
+function qCardHTML(q, i, ans, pptInfo = null, slideTitle = '') {
   const done = !!ans;
   return `
     <div class="card q-card" data-q="${i}">
@@ -56,6 +57,7 @@ function qCardHTML(q, i, ans) {
         <span class="q-state" data-qstate style="margin-left:auto">${done ? `<span class="tag jade">${icon('check')} ${ans.score} 分</span>` : ''}</span>
       </div>
       <p class="q-text">${esc(q.q)}</p>
+      ${q.slide && pptInfo ? `<button class="q-ppt" type="button" data-qslide="${q.slide}" title="点开看这一页 PPT">${icon('chalkboard')} PPT 第 ${q.slide} 页${slideTitle ? ` · ${esc(slideTitle)}` : ''}</button>` : ''}
       ${q.why ? `<p class="q-why">${icon('lightbulb')}<span>出题意图：${esc(q.why)}</span></p>` : ''}
       <div class="ans-area">
         <textarea class="textarea" data-ans placeholder="用自己的话回答，不用背原文……（Ctrl + Enter 提交）" ${done ? 'disabled' : ''}>${done ? esc(ans.answer) : ''}</textarea>
@@ -82,6 +84,7 @@ function toMarkdown(rep) {
   L.push(`- 日期：${fmtDate(rep.createdAt)}`);
   L.push(`- 时长：${rep.durationSec > 1 ? fmtDur(rep.durationSec) : '文字讲稿'}，讲稿 ${rep.chars || 0} 字`);
   L.push(`- 听众：${PERSONAS[rep.persona]?.name || rep.persona}（追问强度：${INTENSITIES[rep.intensity]?.name || rep.intensity}）`);
+  if (rep.openmaic && rep.openmaic.title) L.push(`- 对照 PPT：${rep.openmaic.title}（OpenMAIC 课堂）`);
   L.push(`- 综合得分：**${rep.score}**`, '');
   L.push(`> ${fb.verdict}`, '');
   if (fb.praise) L.push(`**亮点：** ${fb.praise}`, '');
@@ -103,9 +106,17 @@ function toMarkdown(rep) {
       L.push(`   - 正确说法：${e.correct}`);
     });
   }
+  if (rep.openmaic && Array.isArray(fb.coverage) && fb.coverage.length) {
+    L.push('', `## 对照 PPT：${rep.openmaic.title || 'OpenMAIC 课堂'}`, '');
+    fb.coverage.forEach((c) => {
+      const st = (rep.openmaic.slideTitles || [])[c.slide - 1] || '';
+      L.push(`- 第 ${c.slide} 页${st ? `「${st}」` : ''}：**${c.status}**${c.note ? ` — ${c.note}` : ''}`);
+    });
+  }
   L.push('', '## 我想追问', '');
   fb.questions.forEach((q, i) => {
-    L.push(`### Q${i + 1}（${q.level}）${q.q}`, '');
+    const where = q.slide ? ` · PPT 第 ${q.slide} 页` : '';
+    L.push(`### Q${i + 1}（${q.level}${where}）${q.q}`, '');
     if (q.why) L.push(`出题意图：${q.why}`, '');
     L.push(`参考要点：${q.answer}`, '');
     const ans = rep.answers && rep.answers[i];
@@ -138,6 +149,12 @@ export async function render(page, params) {
   activeReport = rep;
   const fb = rep.feedback;
   const unit = rep.unitId ? getUnit(rep.unitId) : null;
+  const pptInfo = rep.openmaic && rep.openmaic.classId ? rep.openmaic : null;
+  const slideTitleOf = (n) => (pptInfo && Array.isArray(pptInfo.slideTitles) && pptInfo.slideTitles[n - 1]) || '';
+  const covList = Array.isArray(fb.coverage) ? fb.coverage : [];
+  const covCounts = covList.reduce((acc, c) => { acc[c.status] = (acc[c.status] || 0) + 1; return acc; }, {});
+  const covSummary = [['讲了', 'ok'], ['部分', 'warn'], ['漏了', 'bad'], ['讲错', 'bad']]
+    .filter(([k]) => covCounts[k]).map(([k]) => `${k} ${covCounts[k]} 页`).join(' · ');
   const persona = PERSONAS[rep.persona] || PERSONAS.peer;
   const intensity = INTENSITIES[rep.intensity] || INTENSITIES.medium;
   const rate = rep.durationSec > 1 ? Math.round((rep.chars || 0) / rep.durationSec * 60) : 0;
@@ -210,11 +227,28 @@ export async function render(page, params) {
           </div>`).join('')}
       </section>` : ''}
 
+      ${pptInfo && covList.length ? `
+      <section class="sec" id="sec-ppt">
+        <h2 class="sec-title"><span class="sec-ico ink">${icon('chalkboard')}</span> 对照 PPT <span class="count">${covList.length} 页</span></h2>
+        <p class="sec-desc">AI 学生照这节 OpenMAIC 课堂逐页对了一遍：<b style="color:var(--ink)">《${esc(pptInfo.title || 'OpenMAIC 课堂')}》</b>${covSummary ? ` —— ${esc(covSummary)}` : ''}。点任意一页可以看它原来写了什么。</p>
+        <div class="ppt-cov">
+          ${covList.map((c) => {
+            const meta = coverageMeta(c.status);
+            const st = slideTitleOf(c.slide);
+            return `<button type="button" class="ppt-cov-row ${meta.cls}" data-covslide="${c.slide}" title="点开看这一页 PPT">
+              <span class="pc-no">${c.slide}</span>
+              <span class="pc-main"><b>${esc(st || `第 ${c.slide} 页`)}</b>${c.note ? `<span class="pc-note">${esc(c.note)}</span>` : ''}</span>
+              <span class="pc-tag">${esc(c.status)}</span>
+            </button>`;
+          }).join('')}
+        </div>
+      </section>` : ''}
+
       ${fb.questions.length ? `
       <section class="sec">
         <h2 class="sec-title"><span class="sec-ico ink">${icon('message')}</span> 我想追问 <span class="count">${fb.questions.length}</span></h2>
         <p class="sec-desc">这是 AI 学生听完后真正想问你的。试着答一答：答得好，「追问」卡片会自动往后推 3 天；答不好，它就留在今天的复习里。</p>
-        <div class="q-grid">${fb.questions.map((q, i) => qCardHTML(q, i, rep.answers?.[i] || null)).join('')}</div>
+        <div class="q-grid">${fb.questions.map((q, i) => qCardHTML(q, i, rep.answers?.[i] || null, pptInfo, slideTitleOf(q.slide))).join('')}</div>
       </section>` : ''}
 
       <section class="sec">
@@ -267,9 +301,49 @@ export async function render(page, params) {
     if (!ok) toast('这个浏览器不支持朗读', 'err');
   });
 
+  // 对照 PPT：点页码 / 点追问上的「PPT 第 N 页」→ 弹层看那一页
+  let pptKlass = null;
+  let pptLoading = null;
+  const loadPptKlass = async () => {
+    if (pptKlass || !pptInfo) return pptKlass;
+    if (!pptLoading) {
+      pptLoading = getPptClass(pptInfo.classId).then((res) => {
+        if (res.ok) pptKlass = res.klass;
+        return res;
+      }).catch((e) => ({ ok: false, message: e.message || String(e) }));
+    }
+    const res = await pptLoading;
+    pptLoading = null;
+    if (!res.ok) { toast(res.message || '读取不到这节课堂的 PPT', 'err', 4200); return null; }
+    return pptKlass;
+  };
+  const openReportSlide = async (no) => {
+    if (!pptInfo) { toast('这份报告没有绑定 PPT 课堂'); return; }
+    const klass = await loadPptKlass();
+    if (!klass) return;
+    const slides = klass.slides || [];
+    if (!slides.length) { toast('这节课堂没有可显示的页', 'err'); return; }
+    let idx = slides.findIndex((s) => s.n === no);
+    if (idx < 0) idx = Math.max(0, Math.min(slides.length - 1, no - 1));
+    openSlideViewer(klass, idx, {
+      badgeOf: (s) => {
+        const c = (fb.coverage || []).find((x) => x.slide === s.n);
+        if (!c) return '';
+        const meta = coverageMeta(c.status);
+        return `<span class="slide-cov ${meta.cls}">对照：${esc(c.status)}</span>`;
+      },
+    });
+  };
+  if (pptInfo) {
+    page.querySelectorAll('[data-covslide]').forEach((b) => b.addEventListener('click', () => openReportSlide(Number(b.dataset.covslide))));
+    loadPptKlass(); // 提前取好，点开秒开
+  }
+
   // 追问：提交回答 / 看参考答案
   const qCards = Array.from(page.querySelectorAll('.q-card'));
   qCards.forEach((card, i) => {
+    const pptBtn = card.querySelector('[data-qslide]');
+    if (pptBtn) pptBtn.addEventListener('click', () => openReportSlide(Number(pptBtn.dataset.qslide)));
     const q = fb.questions[i];
     const ansEl = card.querySelector('[data-ans]');
     const submitBtn = card.querySelector('[data-submit]');
@@ -295,7 +369,12 @@ export async function render(page, params) {
       submitBtn.innerHTML = '<span class="spin"></span> 判分中…';
       statusEl.textContent = 'AI 学生正在看你的回答…';
       try {
-        const res = await gradeAnswer({ question: q.q, reference: q.answer, answer: text, topic: rep.title, why: q.why });
+        let slide = null;
+        if (q.slide) {
+          const s = ((pptKlass && pptKlass.slides) || []).find((x) => x.n === q.slide);
+          if (s) slide = { n: s.n, title: s.title, text: [(s.points || []).join('；'), s.speech || ''].filter(Boolean).join(' ') };
+        }
+        const res = await gradeAnswer({ question: q.q, reference: q.answer, answer: text, topic: rep.title, why: q.why, slide });
         const record = { answer: text, ...res, at: Date.now() };
         if (rep.demo) {
           rep.answers = rep.answers || {};

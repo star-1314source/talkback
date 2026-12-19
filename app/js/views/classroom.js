@@ -4,6 +4,7 @@ import {
 } from '../store.js';
 import { getEnv, checkOpenmaic, aiReady, digestClass } from '../ai.js';
 import { icon, esc, toast, modal } from '../util.js';
+import { openClassPicker, boundClass } from '../ppt.js';
 import { ctx } from '../ctx.js';
 
 /** 离线兜底：一行一条，去掉编号/项目符号，过滤太短太长的行 */
@@ -120,6 +121,16 @@ function directHTML(url) {
     </div>`;
 }
 
+/** 同站嵌入：iframe 的 host 跟随当前页面（localhost ↔ 127.0.0.1），并带上身份桥参数 */
+function frameSrc(baseUrl, owner) {
+  try {
+    const u = new URL(baseUrl || 'http://localhost:3000');
+    if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') u.hostname = location.hostname;
+    if (owner) u.searchParams.set('anonymous_id', owner);
+    return u.toString();
+  } catch { return baseUrl || 'http://localhost:3000'; }
+}
+
 export async function render(page, params = {}) {
   const unit = (params.unit && getUnit(params.unit)) || currentUnit();
   if (unit && state.currentUnitId !== unit.id) setCurrentUnit(unit.id);
@@ -132,6 +143,7 @@ export async function render(page, params = {}) {
   const alive = !!info.alive;
   const embeddable = env.mode === 'server' && alive && !!info.embeddable;
   const kpCount = unit ? unitCues(unit).length : 0;
+  const pptBound = boundClass(unit);
 
   let body = '';
   if (env.mode !== 'server') body = directHTML(info.url || url);
@@ -139,7 +151,7 @@ export async function render(page, params = {}) {
   else if (!embeddable) body = blockedHTML(info.url || url, info);
   else {
     body = `
-      <iframe class="class-frame" src="${esc(info.url || url)}" title="OpenMAIC 课堂"
+      <iframe class="class-frame" src="${esc(frameSrc(info.url || url, info.owner))}" title="OpenMAIC 课堂"
         allow="camera; microphone; autoplay; clipboard-write; fullscreen; display-capture"></iframe>
       <div class="class-tip">
         ${icon('info')} 下课后：在 OpenMAIC 里复制课堂大纲或笔记 → 点右上角「收进这节课」→ 它变成这节课的知识清单，写题和讲回去都会用到。
@@ -164,10 +176,12 @@ export async function render(page, params = {}) {
       <div class="class-bar">
         <div class="class-meta">
           ${unit ? `<span class="tag">${esc(unit.subject)}</span><b class="class-unit-title">${esc(unit.title)}</b>
-            ${kpCount ? `<span class="tag jade">${icon('check')} 知识清单 ${kpCount} 条</span>` : '<span class="tag">还没收课堂</span>'}` : '<span class="tag amber">还没建专题</span><span class="muted" style="font-size:12.5px">可以先进课堂看看；收进来之前要先建专题</span>'}
+            ${kpCount ? `<span class="tag jade">${icon('check')} 知识清单 ${kpCount} 条</span>` : '<span class="tag">还没收课堂</span>'}
+            ${pptBound ? `<span class="tag jade" title="讲的时候会显示这节课堂的 PPT，AI 学生按这份 PPT 评"><span class="ppt-chip-ico">${icon('chalkboard')}</span>PPT：${esc(pptBound.title)}</span>` : ''}` : '<span class="tag amber">还没建专题</span><span class="muted" style="font-size:12.5px">可以先进课堂看看；收进来之前要先建专题</span>'}
           <span class="class-status"><i class="dot ${embeddable ? 'on' : alive ? 'warn' : ''}"></i>${esc(status)}</span>
         </div>
         <div class="class-acts">
+          ${unit ? `<button class="btn ghost sm" type="button" data-pick-ppt title="手动挑一节 OpenMAIC 课堂，讲的时候旁边显示它的 PPT，AI 追问也按它来">${icon('chalkboard')} ${pptBound ? '换 PPT 课堂' : '选 PPT 课堂'}</button>` : ''}
           <button class="btn ghost sm" type="button" data-retry>${icon('refresh')} 重新检测</button>
           <a class="btn ghost sm" href="${esc(info.url || url)}" target="_blank" rel="noopener">${icon('external')} 新窗口</a>
           <button class="btn accent sm" type="button" data-import>${icon('inbox')} 收进这节课</button>
@@ -186,6 +200,10 @@ export async function render(page, params = {}) {
   page.querySelector('[data-import]').addEventListener('click', () => {
     if (!unit) { toast('先到「今天」开一个专题，再把课堂收进来', 'err', 4000); return; }
     openImportModal(unit.id, { onDone: () => ctx.rerender() });
+  });
+  page.querySelector('[data-pick-ppt]')?.addEventListener('click', () => {
+    if (!unit) { toast('先到「今天」开一个专题，再选 PPT 课堂', 'err', 4000); return; }
+    openClassPicker({ unitId: unit.id, onPick: () => ctx.rerender() });
   });
 }
 

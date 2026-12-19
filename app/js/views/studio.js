@@ -8,6 +8,9 @@ import { transcribeBlob, ASR_MODELS, DEFAULT_ASR_MODEL } from '../asr.js';
 import { StudioRecorder } from '../recorder.js';
 import { mergedContext } from '../hub.js';
 import {
+  boundClass, getClass, openClassPicker, slidesForPrompt, slideHTML, openSlideViewer, takeClassPoints,
+} from '../ppt.js';
+import {
   icon, esc, toast, modal, confirmDialog, clamp, snip, fmtClock, fmtDur, fmtDate, uid,
   PERSONAS, INTENSITIES, SUBJECTS, DEMO_TRANSCRIPT, DEMO_FEEDBACK, speak, fixVideoDuration,
 } from '../util.js';
@@ -25,6 +28,8 @@ const S = {
   speechState: 'idle', speechText: '等待开始',
   camError: '', typedMode: false, checked: new Set(),
   analyzeTimer: null, analyzeMask: null, elapsed: 0,
+  // 讲解 PPT：绑定的 OpenMAIC 课堂（klass）与当前页
+  ppt: { classId: '', klass: null, idx: 0, loading: false, error: '', stale: false, collapsed: false, open: false },
 };
 let unmounted = false;
 let keyHandler = null;
@@ -44,6 +49,7 @@ function resetState() {
     transcribing: false, notesTimer: null, cueTimer: null,
     speechState: 'idle', speechText: '等待开始', camError: '', typedMode: false, checked: new Set(),
     analyzeTimer: null, analyzeMask: null, elapsed: 0,
+    ppt: { classId: '', klass: null, idx: 0, loading: false, error: '', stale: false, collapsed: false, open: false },
   });
 }
 
@@ -152,6 +158,8 @@ export async function render(page, params) {
             <button class="ctl-btn" id="btn-pause" type="button" title="暂停" disabled>${icon('pause')}</button>
           </div>
         </div>
+
+        <div class="card ppt-card" id="ppt-card" aria-live="polite"></div>
 
         <div class="card cue-card">${cueCardInner()}</div>
       </div>
@@ -342,6 +350,160 @@ export async function render(page, params) {
     };
     if (now) write();
     else S.notesTimer = setTimeout(() => { S.notesTimer = null; write(); }, 400);
+  }
+
+  // ---------- 讲解 PPT（绑定的 OpenMAIC 课堂） ----------
+  const pptCard = $('ppt-card');
+  function pptUnit() { return S.unit || (S.unitId ? getUnit(S.unitId) : null) || currentUnit(); }
+
+  function paintPpt() {
+    if (!pptCard) return;
+    const bound = boundClass(pptUnit());
+    const st = S.ppt;
+    if (!bound) {
+      pptCard.innerHTML = `
+        <div class="ppt-head">
+          <span class="ppt-kicker">${icon('chalkboard')} 讲解 PPT</span>
+          <span class="ppt-title muted">还没选课堂</span>
+          <span class="ppt-acts"><button class="btn ghost sm" type="button" data-ppt="pick">${icon('plus')} 选择课堂</button></span>
+        </div>
+        <div class="ppt-empty">选一节 OpenMAIC 课堂当这份讲解的 PPT：讲的时候它在旁边陪你看；讲完 AI 学生会照这份 PPT 看你讲了什么、漏了什么，追问也从 PPT 的要点里出。</div>`;
+      return;
+    }
+    const klass = st.klass && st.classId === bound.classId ? st.klass : null;
+    const head = `
+      <div class="ppt-head">
+        <span class="ppt-kicker">${icon('chalkboard')} 讲解 PPT</span>
+        <span class="ppt-title" title="${esc(bound.title)}">${esc((klass && klass.title) || bound.title)}</span>
+        <span class="ppt-acts"><button class="btn ghost sm" type="button" data-ppt="pick" title="换一节课堂">${icon('rotate')} 换一个</button></span>
+      </div>`;
+    const minFoot = `
+      <div class="ppt-foot ppt-foot-min">
+        <button class="link-btn" type="button" data-ppt="toggle">${st.collapsed ? '展开 PPT' : '收起 PPT'}</button>
+        <span class="grow"></span>
+        <a class="link-btn" href="${esc((klass && klass.sourceUrl) || '#')}" target="_blank" rel="noopener">${icon('external')} 在 OpenMAIC 打开</a>
+      </div>`;
+    if (st.loading) {
+      pptCard.innerHTML = `${head}<div class="ppt-empty"><span class="mini-spin"></span> 正在读取这节课堂的 PPT…</div>`;
+      return;
+    }
+    if (st.error) {
+      pptCard.innerHTML = `${head}<div class="ppt-empty err">${esc(st.error)}<br><button class="btn sm ghost" type="button" data-ppt="retry">${icon('refresh')} 再试一次</button></div>${minFoot}`;
+      return;
+    }
+    if (!klass) { pptCard.innerHTML = `${head}<div class="ppt-empty">正在准备 PPT…</div>${minFoot}`; return; }
+    const slides = klass.slides || [];
+    if (!slides.length) {
+      pptCard.innerHTML = `${head}<div class="ppt-empty">这节课堂还没有分页内容。<button class="btn sm ghost" type="button" data-ppt="pick">换一个</button></div>`;
+      return;
+    }
+    const idx = clamp(st.idx, 0, slides.length - 1);
+    st.idx = idx;
+    const s = slides[idx];
+    pptCard.innerHTML = `
+      ${head}
+      ${st.collapsed ? '' : `
+        <div class="ppt-stage" data-ppt-stage>${slideHTML(s, idx, slides.length)}</div>
+        <div class="ppt-foot">
+          <button class="btn sm ghost" type="button" data-ppt="prev" ${idx <= 0 ? 'disabled' : ''} title="上一页（←）">${icon('arrowLeft')} 上一页</button>
+          <span class="ppt-count">${idx + 1} / ${slides.length}</span>
+          <button class="btn sm ghost" type="button" data-ppt="next" ${idx >= slides.length - 1 ? 'disabled' : ''} title="下一页（→）">下一页 ${icon('arrowRight')}</button>
+          <span class="grow"></span>
+          <button class="btn sm" type="button" data-ppt="big" title="放大看 PPT（← → 翻页，录制不会停）">${icon('eye')} 放大看</button>
+          <button class="btn sm ghost" type="button" data-ppt="take" title="把这些要点收进这节课的知识清单">${icon('inbox')} 收要点</button>
+        </div>
+        ${st.stale ? '<div class="ppt-stale">学习中枢暂时连不上，先显示上次读到的 PPT；整理完会自动刷新。</div>' : ''}`}
+      ${minFoot}`;
+  }
+
+  function pptAct(name) {
+    const u = pptUnit();
+    return pptCard ? pptCard.querySelector(`[data-ppt="${name}"]`) : null;
+  }
+
+  async function loadPpt(force = false) {
+    const st = S.ppt;
+    const bound = boundClass(pptUnit());
+    if (!bound) { st.classId = ''; st.klass = null; st.error = ''; st.loading = false; paintPpt(); return; }
+    if (!force && st.klass && st.classId === bound.classId) { paintPpt(); return; }
+    st.classId = bound.classId; st.klass = null; st.idx = 0; st.error = ''; st.loading = true; st.stale = false;
+    paintPpt();
+    const res = await getClass(bound.classId, { force, allowStale: false });
+    if (unmounted || S.ppt !== st) return;
+    if (!res.ok) {
+      st.loading = false; st.error = res.message || '读取不到这节课堂的 PPT';
+      paintPpt();
+      return;
+    }
+    if ((boundClass(pptUnit()) || {}).classId !== bound.classId) return; // 期间又换绑了
+    st.loading = false; st.klass = res.klass; st.stale = !!res.stale;
+    st.idx = clamp(st.idx, 0, Math.max(0, (res.klass.slides || []).length - 1));
+    paintPpt();
+  }
+
+  function pptGo(delta) {
+    const st = S.ppt;
+    const slides = (st.klass && st.klass.slides) || [];
+    if (!slides.length) return;
+    const next = clamp(st.idx + delta, 0, slides.length - 1);
+    if (next === st.idx) return;
+    st.idx = next;
+    if (st.collapsed) st.collapsed = false;
+    paintPpt();
+  }
+
+  function openBigPpt() {
+    const st = S.ppt;
+    if (!st.klass) return;
+    openSlideViewer(st.klass, st.idx, {
+      onIndex: (i) => { if (S.ppt === st) { st.idx = i; paintPpt(); } },
+    });
+  }
+
+  function takePpt() {
+    const st = S.ppt;
+    const unit = pptUnit();
+    if (!st.klass || !unit) { toast('先开一个专题，再收要点', 'err'); return; }
+    const added = takeClassPoints(unit.id, st.klass);
+    if (!added) { toast('这份 PPT 的要点都已经在知识清单里了'); return; }
+    S.unit = getUnit(unit.id) || S.unit;
+    paintCues();
+    toast(`已收进 ${added} 条要点，写题和讲评都会用到`);
+  }
+
+  function pickPpt() {
+    let unit = pptUnit();
+    if (!unit) {
+      const t = (S.topic || '').trim();
+      if (!t) { toast('先在「今天」开一个专题（或先填一个讲解主题），再选 PPT 课堂', 'err', 4200); return; }
+      try {
+        const u = createUnit({ subject: S.subject || '其他', title: t });
+        S.unit = u; S.unitId = u.id; S.topic = u.title; S.subject = u.subject;
+      } catch (e) { toast(e.message || '建专题失败', 'err'); return; }
+      unit = S.unit;
+    }
+    openClassPicker({
+      unitId: unit.id,
+      onPick: () => {
+        S.unit = getUnit(unit.id) || S.unit;
+        loadPpt(true);
+      },
+    });
+  }
+
+  if (pptCard) {
+    pptCard.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-ppt]');
+      if (!btn || btn.disabled) return;
+      const act = btn.dataset.ppt;
+      if (act === 'pick') pickPpt();
+      else if (act === 'prev') pptGo(-1);
+      else if (act === 'next') pptGo(1);
+      else if (act === 'big') openBigPpt();
+      else if (act === 'take') takePpt();
+      else if (act === 'toggle') { S.ppt.collapsed = !S.ppt.collapsed; paintPpt(); }
+      else if (act === 'retry') loadPpt(true);
+    });
   }
 
   function syncUI() {
@@ -838,8 +1000,19 @@ export async function render(page, params) {
         localProfile: profilePrompt(uidNow),
         k: 3,
       });
+      // 绑定了 OpenMAIC 课堂：把 PPT 一起交给 AI 学生对照（没载入就现取一次）
+      let ppt = S.ppt.klass;
+      if (!ppt) {
+        const bound = boundClass(pptUnit());
+        if (bound) {
+          const pres = await getClass(bound.classId, { allowStale: false });
+          if (pres.ok) { ppt = pres.klass; S.ppt.classId = bound.classId; S.ppt.klass = ppt; paintPpt(); }
+          else toast(`PPT 没读到（${pres.message}），这次先只按讲稿评`, 'err', 4200);
+        }
+      }
       const fb = await askFeedback({
         topic: S.topic || '自由讲解', subject: S.subject, goal: S.goal, notes: studyNotes,
+        slides: ppt ? slidesForPrompt(ppt) : [], pptTitle: ppt ? ppt.title : '',
         memory: ctxData.memory,
         profile: ctxData.profile,
         kb: ctxData.kb,
@@ -854,11 +1027,18 @@ export async function render(page, params) {
         try { await putVideo(videoKey, S.blob); } catch (e) { console.warn('[video] 保存失败', e); videoKey = null; }
       }
       const c = counters(text, S.durationSec);
+      const pptBound = boundClass(pptUnit());
+      const openmaic = ppt
+        ? {
+          classId: ppt.id, title: ppt.title, slideCount: (ppt.slides || []).length,
+          slideTitles: (ppt.slides || []).map((s) => s.title || ''), sourceUrl: ppt.sourceUrl || '',
+        }
+        : (pptBound ? { classId: pptBound.classId, title: pptBound.title, slideCount: 0, slideTitles: [], sourceUrl: '' } : null);
       const report = {
         id, unitId, title: S.topic || '自由讲解', subject: S.subject, goal: S.goal, notes: S.notes,
         createdAt: Date.now(), durationSec: S.durationSec, chars: c.chars, transcript: text,
         persona: S.persona, intensity: S.intensity, videoKey, audioOnly: S.audioOnly,
-        imported: !!S.importName, feedback: fb, score: fb.overall, answers: {},
+        imported: !!S.importName, feedback: fb, score: fb.overall, answers: {}, openmaic,
       };
       saveReport(report);
       addSeconds(S.durationSec);
@@ -969,10 +1149,20 @@ export async function render(page, params) {
   $('btn-typed').addEventListener('click', enterTypedMode);
   $('in-topic').addEventListener('input', (e) => { S.topic = e.target.value; });
 
-  // 快捷键：仅复习页用，这里不抢键
-  keyHandler = null;
+  // 快捷键：← → 翻 PPT（正在输入或弹层打开时不抢键）
+  keyHandler = (e) => {
+    if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) return;
+    if (document.querySelector('.modal-mask')) return;
+    if (!S.ppt.klass) return;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); pptGo(-1); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); pptGo(1); }
+  };
+  document.addEventListener('keydown', keyHandler);
 
   syncUI();
+  paintPpt();
+  loadPpt();
   if (!S.unit) {
     S.phase = 'setup';
     setPlace(`

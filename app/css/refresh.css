@@ -1252,3 +1252,93 @@ html.tb-vt::view-transition-new(root) { animation: tbThemeReveal .64s cubic-bezi
   .tb-del { width: 34px; height: 34px; }
   .tb-del-btn { width: 32px; height: 32px; }
 }
+
+/* ---------- 15. 讲解 PPT（OpenMAIC 课堂） ---------- */
+.ppt-card { padding: 16px 18px 12px; border-radius: 18px; }
+.ppt-head { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.ppt-kicker { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 11.5px; font-weight: 600; letter-spacing: .08em; color: var(--accent); }
+.ppt-kicker .ico { width: 15px; height: 15px; }
+.ppt-title { flex: 1 1 140px; min-width: 0; font-family: var(--serif); font-size: 15px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ppt-title.muted { color: var(--muted); font-weight: 600; font-family: var(--sans); font-size: 13px; }
+.ppt-acts { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.ppt-empty { padding: 16px 12px 14px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.85; }
+.ppt-empty.err { color: var(--accent); }
+.ppt-stage .slide, .ppt-viewer-stage .slide { margin-top: 2px; }
+.slide { background: linear-gradient(180deg, #fffefa, var(--paper-2)); border: 1px solid var(--line); border-radius: 14px; padding: 15px 17px 13px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7); }
+[data-theme="dark"] .slide { background: linear-gradient(180deg, #1b2230, var(--paper-2)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05); }
+.slide-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.slide-no { font-family: var(--mono); font-size: 11.5px; letter-spacing: .04em; color: var(--muted); }
+.slide-title { font-family: var(--serif); font-size: 19px; line-height: 1.4; font-weight: 700; color: var(--ink); margin: 5px 0 9px; }
+.slide-points { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; font-size: 13.5px; line-height: 1.72; color: var(--ink-2); }
+.slide-points li::marker { color: var(--accent); }
+.slide-no-points { margin: 0; font-size: 12.5px; color: var(--muted); }
+.slide-screen { margin: 10px 0 0; padding: 8px 10px; border-radius: 9px; background: var(--paper-3); font-size: 12.5px; line-height: 1.7; color: var(--ink-2); }
+.slide-speech { margin-top: 11px; border-top: 1px dashed var(--line); padding-top: 9px; font-size: 12.5px; color: var(--muted); }
+.slide-speech summary { cursor: pointer; color: var(--ink-2); font-size: 12.5px; }
+.slide-speech p { margin: 8px 0 0; line-height: 1.9; color: var(--ink-2); white-space: pre-wrap; }
+.slide-note { margin: 10px 0 0; font-size: 12px; line-height: 1.7; color: var(--muted); }
+.slide-cov { font-size: 11.5px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-2); }
+.slide-cov.ok { color: var(--jade); border-color: var(--jade); background: var(--jade-soft); }
+.slide-cov.warn { color: var(--amber); border-color: var(--amber); background: var(--amber-soft); }
+.slide-cov.bad { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.ppt-foot { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 10px; }
+.ppt-foot .btn.sm { padding: 0 10px; }
+.ppt-foot .btn.sm .ico { width: 15px; height: 15px; }
+.ppt-foot-min { margin-top: 8px; gap: 4px; }
+.ppt-count { font-family: var(--mono); font-size: 12px; color: var(--muted); min-width: 54px; text-align: center; }
+.ppt-hint { font-size: 11.5px; color: var(--muted); }
+.ppt-stale { margin-top: 6px; font-size: 11.5px; color: var(--amber); }
+
+/* 选课堂弹层 */
+.ppt-pick-lead { margin: 0 0 12px; font-size: 13.5px; line-height: 1.85; color: var(--ink-2); }
+.ppt-pick-bar { display: flex; gap: 8px; margin-bottom: 10px; }
+.ppt-pick-bar .input { flex: 1; min-width: 0; }
+.ppt-pick-list { max-height: min(52vh, 430px); overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 3px; }
+.ppt-pick-empty { padding: 22px 10px; text-align: center; font-size: 13px; line-height: 1.9; color: var(--muted); }
+.ppt-pick-empty.err { color: var(--accent); }
+.ppt-pick-row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; cursor: pointer; font: inherit; color: var(--ink); transition: border-color .16s, background .16s; }
+.ppt-pick-row:hover { border-color: var(--accent); background: var(--paper-2); }
+.ppt-pick-row.on { border-color: var(--jade); background: var(--jade-soft); }
+.ppt-pick-row .pp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.ppt-pick-row .pp-name { font-size: 13.5px; font-weight: 600; line-height: 1.5; }
+.ppt-pick-row .pp-meta { font-size: 11.5px; color: var(--muted); }
+.ppt-pick-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; font-size: 12px; flex-wrap: wrap; }
+
+/* 放大查看弹层 */
+.ppt-viewer-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.ppt-viewer-name { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.ppt-viewer-name .ico { width: 16px; height: 16px; }
+.ppt-viewer-stage .slide { padding: 18px 20px 16px; }
+.ppt-viewer-stage .slide-title { font-size: 23px; margin: 6px 0 12px; }
+.ppt-viewer-stage .slide-points { font-size: 14.5px; gap: 7px; line-height: 1.8; }
+
+/* 报告 · 对照 PPT */
+.ppt-cov { display: flex; flex-direction: column; gap: 6px; }
+.ppt-cov-row { display: flex; align-items: center; gap: 11px; width: 100%; text-align: left; padding: 9px 13px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); font: inherit; color: var(--ink); cursor: pointer; transition: border-color .16s, transform .16s; }
+.ppt-cov-row:hover { border-color: var(--ink-2); transform: translateY(-1px); }
+.ppt-cov-row .pc-no { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--paper-3); font: 700 11.5px var(--mono); color: var(--ink-2); }
+.ppt-cov-row .pc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ppt-cov-row .pc-main b { font-size: 13.5px; font-weight: 600; line-height: 1.5; }
+.ppt-cov-row .pc-note { font-size: 12px; line-height: 1.6; color: var(--muted); }
+.ppt-cov-row .pc-tag { flex: none; font-size: 11.5px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-2); }
+.ppt-cov-row.ok .pc-tag { color: var(--jade); border-color: var(--jade); background: var(--jade-soft); }
+.ppt-cov-row.warn .pc-tag { color: var(--amber); border-color: var(--amber); background: var(--amber-soft); }
+.ppt-cov-row.bad .pc-tag { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.q-ppt { display: inline-flex; align-items: center; gap: 5px; margin: 0 0 4px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line-2); background: var(--paper-2); color: var(--ink-2); font: inherit; font-size: 11.5px; cursor: pointer; }
+.q-ppt:hover { border-color: var(--accent); color: var(--ink); }
+.q-ppt .ico { width: 14px; height: 14px; }
+.tag .ppt-chip-ico { display: inline-flex; align-items: center; margin-right: 3px; vertical-align: -2px; }
+.tag .ppt-chip-ico .ico { width: 13px; height: 13px; }
+.class-acts { flex-wrap: wrap; }
+
+@media (max-width: 780px) {
+  .ppt-card { padding: 14px 14px 10px; border-radius: 15px; }
+  .ppt-title { white-space: normal; font-size: 14px; line-height: 1.45; }
+  .slide { padding: 13px 14px 11px; }
+  .slide-title { font-size: 17px; }
+  .ppt-viewer-stage .slide-title { font-size: 19px; }
+  .ppt-viewer-stage .slide-points { font-size: 13.5px; }
+  .ppt-foot .btn.sm { padding: 0 9px; }
+  .ppt-hint { display: none; }
+  .ppt-cov-row { padding: 9px 11px; }
+}

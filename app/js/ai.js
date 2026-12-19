@@ -148,7 +148,8 @@ const FEEDBACK_SYSTEM = `你是一位用「费曼学习法」帮学生复盘的 
   "understood": ["作为学生，你真听懂了的点（2~4 条，具体到他说了什么）"],
   "gaps": [ { "quote": "讲稿原话片段（8~40 字，必须真实出现）", "issue": "学生为什么在这里跟丢/没被说服", "fix": "怎么补（可操作，1~2 句）" } ],
   "errors": [ { "quote": "讲稿原话片段", "problem": "错在哪/哪里不严谨", "correct": "正确的说法" } ],
-  "questions": [ { "q": "学生会举手问的问题（第一人称，具体）", "why": "问这个是想确认什么", "answer": "参考答案要点（80~160 字）", "level": "基础" | "进阶" } ],
+  "questions": [ { "q": "学生会举手问的问题（第一人称，具体）", "why": "问这个是想确认什么", "answer": "参考答案要点（80~160 字）", "level": "基础" | "进阶", "slide": 1 } ],
+  "coverage": [ { "slide": 1, "status": "讲了" | "部分" | "漏了" | "讲错", "note": "这一页讲到了什么 / 漏了什么，≤30 字" } ],
   "next": ["下一轮要补讲的事项（2~4 条，动作要具体）"],
   "nextTopic": "下一轮最该讲的重点（一句话）"
 }
@@ -160,10 +161,37 @@ const FEEDBACK_SYSTEM = `你是一位用「费曼学习法」帮学生复盘的 
 - quote 必须是讲稿里真实出现的原话片段，不允许编造或改写；errors 只纠正你有把握的错误；如果没有错误，errors 给空数组。
 - gaps 至少 1 条（讲稿明显太短、跑题或只有口号时，第一条如实说明）；最多 4 条。errors 最多 3 条。questions 数量按下面的追问强度要求。
 - questions 要能检验他是不是真懂（追问原因、边界条件、反例、概念之间的关系），不要出成背诵题；每题都给出参考答案要点。
-- next 是给学生的下一轮补讲清单，动词开头、能直接照做。`;
+- 【关于 PPT】如果用户消息里有【本次讲解对应的课件 PPT（OpenMAIC 课堂…）】，整份评估都要以这份 PPT 为对照：
+  - coverage 按 PPT 页码逐页给一条判断，顺序与 PPT 一致、不跳页：讲了＝这页的核心要点讲到了；部分＝讲了一半或一笔带过；漏了＝这页的要点基本没提；讲错＝与 PPT 的说法矛盾或说错了。note 用一句话点明（≤30 字，具体到这页的哪个点）。
+  - gaps 和 errors 优先指出漏掉 / 讲错的 PPT 内容；quote 仍然引用讲稿原话，若整页完全没提到，quote 留空字符串并把 issue 写成「PPT 第 N 页（标题）没讲到：…」。
+  - questions 必须围绕 PPT 上的要点出题：优先问 PPT 里最关键、但讲稿一带而过或最容易糊弄过去的点（定义、条件、易错处、页与页之间的关系）；每题的 slide 填该题主要对应的 PPT 页码（从 1 开始的整数，不要写 0），没有 PPT 时省略 slide 或写 0。
+  - 如果用户消息里没有提供 PPT，coverage 给空数组 []，slide 可省略。
+- next 是给学生的下一轮补讲清单，动词开头、能直接照做；给了 PPT 时优先列出「补讲 PPT 第 N 页：…」。`;
 
 function pickCount(intensity) {
   return intensity === 'gentle' ? 2 : intensity === 'hard' ? 4 : 3;
+}
+
+/** 把绑定的 OpenMAIC 课堂 PPT 整理成给模型看的逐页对照材料 */
+function pptBlock(p) {
+  const slides = Array.isArray(p.slides) ? p.slides : [];
+  if (!slides.length) return '';
+  const lines = [`【本次讲解对应的课件 PPT（OpenMAIC 课堂《${p.pptTitle || '未命名'}》，共 ${slides.length} 页）】`];
+  let budget = 9000;
+  let shown = 0;
+  for (let i = 0; i < slides.length; i++) {
+    const s = slides[i] || {};
+    const n = Number(s.n) || i + 1;
+    const pts = (Array.isArray(s.points) ? s.points : []).map((x) => `  - ${x}`).join('\n');
+    const speech = s.speech ? `\n  讲解词：${String(s.speech).slice(0, 420)}` : '';
+    const chunk = `第 ${n} 页｜${s.title || `第 ${n} 页`}\n${pts || '  - （这页没有列出要点）'}${speech}`;
+    if (budget - chunk.length < 0) break;
+    budget -= chunk.length;
+    lines.push(chunk);
+    shown++;
+  }
+  if (shown < slides.length) lines.push(`……（第 ${shown + 1} 页以后因篇幅略去）`);
+  return lines.join('\n');
 }
 
 function transcriptBlock(p) {
@@ -172,6 +200,8 @@ function transcriptBlock(p) {
   if (p.topic) meta.push(`主题：${p.topic}`);
   if (p.goal) meta.push(`本讲目标：${p.goal}`);
   if (p.notes) meta.push(`课前要点/课堂笔记：${p.notes}`);
+  const ppt = pptBlock(p);
+  if (ppt) meta.push(ppt);
   if (Array.isArray(p.memory) && p.memory.length) {
     meta.push(`AI 学生记得你之前在这里的薄弱点（不用特意点破，讲的时候留意）：\n${p.memory.map((m) => `- ${m}`).join('\n')}`);
   }
@@ -205,10 +235,18 @@ export function normalizeFeedback(raw) {
     questions: arr(fb.questions).filter((q) => q && q.q).map((q) => ({
       q: String(q.q).trim(), why: String(q.why || '').trim(), answer: String(q.answer || '').trim(),
       level: q.level === '进阶' ? '进阶' : '基础',
+      slide: Number.isFinite(Number(q.slide)) && Number(q.slide) > 0 ? Math.max(1, Math.round(Number(q.slide))) : 0,
     })).slice(0, 6),
+    coverage: arr(fb.coverage).filter((c) => c && Number(c.slide) > 0).map((c) => ({
+      slide: Math.max(1, Math.round(Number(c.slide))),
+      status: ['讲了', '部分', '漏了', '讲错'].includes(c.status) ? c.status : '部分',
+      note: String(c.note || '').trim().slice(0, 80),
+    })).slice(0, 80),
     next: arr(fb.next).map((x) => String(x)).filter(Boolean).slice(0, 6),
     nextTopic: String(fb.nextTopic || '').trim(),
   };
+  // 没有提供 PPT 时（旧反馈 / 未绑定），不要凭模型脑补出 coverage
+  if (!Array.isArray(fb.coverage)) out.coverage = [];
   const vals = SCORE_DIMS.map((d) => out.scores[d.key]);
   out.overall = Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
   return out;
@@ -224,18 +262,31 @@ export async function askFeedback(p) {
   const persona = PERSONA_PROMPT[p.persona] || PERSONA_PROMPT.peer;
   const intensity = INTENSITY_PROMPT[p.intensity] || INTENSITY_PROMPT.medium;
   const n = pickCount(p.intensity);
+  const hasPpt = Array.isArray(p.slides) && p.slides.length > 0;
   const messages = [
-    { role: 'system', content: `${FEEDBACK_SYSTEM}\n\n【你扮演的学生】${persona}\n【追问强度】${intensity}\n【本次 questions 数量】恰好 ${n} 个。` },
+    { role: 'system', content: `${FEEDBACK_SYSTEM}\n\n【你扮演的学生】${persona}\n【追问强度】${intensity}\n【本次 questions 数量】恰好 ${n} 个。${hasPpt ? '\n【已提供课件 PPT】务必输出 coverage（逐页对照），questions 的 slide 填 PPT 页码。' : '\n【未提供课件 PPT】coverage 输出空数组，不要编造页码。'}` },
     { role: 'user', content: transcriptBlock(p) },
   ];
-  const raw = parseJson(await chat(messages, { temperature: 0.55, maxTokens: 3000 }));
+  const raw = parseJson(await chat(messages, { temperature: 0.55, maxTokens: hasPpt ? 4600 : 3000 }));
   const fb = normalizeFeedback(raw);
+  // 没给 PPT 时一律清空页码与覆盖表，避免模型自说自话
+  if (!hasPpt) {
+    fb.coverage = [];
+    fb.questions.forEach((q) => { q.slide = 0; });
+  } else {
+    const maxN = Math.max(...p.slides.map((s) => Number(s.n) || 0), p.slides.length);
+    fb.questions.forEach((q) => { if (q.slide > maxN) q.slide = 0; });
+    fb.coverage = fb.coverage.filter((c) => c.slide <= maxN);
+  }
   fb.gaps.forEach((g) => { g.quote = normTranscriptQuote(g.quote, p.transcript); });
   return fb;
 }
 
-/** 任务二：评判学生对追问的回答 */
-export async function gradeAnswer({ question, reference, answer, topic, why }) {
+/** 任务二：评判学生对追问的回答（给了 slide 时对照那一页 PPT 判） */
+export async function gradeAnswer({ question, reference, answer, topic, why, slide }) {
+  const slideBlock = slide && (slide.title || slide.text)
+    ? `\n对应 PPT（第 ${slide.n || '?'} 页${slide.title ? ` · ${slide.title}` : ''}）：${String(slide.text || '').slice(0, 700)}\n（判分时优先看回答是否答到这一页 PPT 的要点；参考答案与 PPT 不冲突时两者都算对。）`
+    : '';
   const messages = [
     {
       role: 'system',
@@ -245,7 +296,7 @@ export async function gradeAnswer({ question, reference, answer, topic, why }) {
     },
     {
       role: 'user',
-      content: `主题：${topic || '（未注明）'}\n追问：${question}\n${why ? `出题意图：${why}\n` : ''}参考答案要点：${reference || '（无）'}\n\n学生的回答：\n${answer}`,
+      content: `主题：${topic || '（未注明）'}\n追问：${question}\n${why ? `出题意图：${why}\n` : ''}参考答案要点：${reference || '（无）'}${slideBlock}\n\n学生的回答：\n${answer}`,
     },
   ];
   const raw = parseJson(await chat(messages, { temperature: 0.25, maxTokens: 700 }));

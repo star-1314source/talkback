@@ -22,21 +22,24 @@ import os
 import re
 import socket
 import sys
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parent
 APP_DIR = ROOT / "app"
-VERSION = "2.4.0"
+VERSION = "2.5.0"
 
 DEFAULT_BASE = "https://api.deepseek.com/v1"
 DEFAULT_MODEL = "deepseek-chat"
 OPENMAIC_URL = os.environ.get("TALKBACK_OPENMAIC", "http://localhost:3000")
+HUB_URL = os.environ.get("TALKBACK_HUB", "http://127.0.0.1:8001")
 
 mimetypes.add_type("application/javascript; charset=utf-8", ".js")
 mimetypes.add_type("text/css; charset=utf-8", ".css")
@@ -88,7 +91,12 @@ def load_config() -> dict[str, str]:
     ).strip().rstrip("/")
     model = (os.environ.get("TALKBACK_MODEL") or cfg.get("TALKBACK_MODEL") or DEFAULT_MODEL).strip()
     openmaic = (os.environ.get("TALKBACK_OPENMAIC") or cfg.get("TALKBACK_OPENMAIC") or OPENMAIC_URL).strip()
-    return {"key": key, "base": base, "model": model, "openmaic": openmaic}
+    # 内嵌 OpenMAIC 时沿用的匿名身份（uuid，不带 anon: 前缀）。
+    # 跨站 iframe 发不出 SameSite=Lax 的 anonymous_id，所以内嵌地址会带
+    # ?anonymous_id=<owner> 把同一个本机账号"桥"进 iframe（见 classroom.js）。
+    owner = (os.environ.get("TALKBACK_OPENMAIC_OWNER") or cfg.get("TALKBACK_OPENMAIC_OWNER") or "").strip()
+    hub = (os.environ.get("TALKBACK_HUB") or cfg.get("TALKBACK_HUB") or HUB_URL).strip().rstrip("/")
+    return {"key": key, "base": base, "model": model, "openmaic": openmaic, "owner": owner, "hub": hub}
 
 
 def port_open(host: str, port: int, timeout: float = 0.35) -> bool:
@@ -109,13 +117,13 @@ def openmaic_alive(url: str) -> bool:
         return False
 
 
-def openmaic_frame_info(url: str, app_port: int | None = None) -> dict:
+def openmaic_frame_info(url: str, app_port: int | None = None, owner: str = "") -> dict:
     """探测 OpenMAIC 是否在线，以及它的 CSP 是否允许被本服务（另一个端口）内嵌。
 
     OpenMAIC 默认只发 `frame-ancestors 'self'`，跨端口 iframe 会被浏览器拦下；
     在它的 .env.local 里加 ALLOWED_FRAME_ANCESTORS=http://127.0.0.1:8788 并重启即可放行。
     """
-    info = {"url": url, "alive": openmaic_alive(url), "embeddable": False, "frameAncestors": [], "reason": ""}
+    info = {"url": url, "alive": openmaic_alive(url), "embeddable": False, "frameAncestors": [], "reason": "", "owner": owner}
     if not info["alive"]:
         info["reason"] = "offline"
         return info
@@ -140,6 +148,170 @@ def openmaic_frame_info(url: str, app_port: int | None = None) -> dict:
     elif not xfo:
         info["embeddable"] = True
     info["reason"] = "" if info["embeddable"] else "blocked"
+    return info
+
+
+# --------------------------------------------------------------------------- #
+# OpenMAIC 课堂 PPT（经 DeepTutor 学习中枢读取已同步的课堂）
+# --------------------------------------------------------------------------- #
+# TalkBack 不直接连 OpenMAIC 的 PostgreSQL，而是从学习中枢（DeepTutor hub :8001）
+# 读它已经同步好的课堂文档：scenes（逐页 要点 / 讲解词 / 画面文字 / 备注）、
+# notes（逐页要点条目）等。OpenMAIC 改了课堂后 hub-watch 会自动同步，这里跟着最新。
+_CLASS_LIST_CACHE: dict = {"at": 0.0, "data": None}
+_CLASS_DETAIL_CACHE: dict = {}
+_CACHE_TTL = 30.0
+_DETAIL_TTL = 120.0
+_CACHE_LOCK = threading.Lock()
+_HEADING_RE = re.compile(r"^##\s+(\d+)\s*[.、．]\s*(.+?)\s*$")
+
+
+def hub_get_json(url: str, timeout: float = 10.0) -> dict:
+    req = urllib.request.Request(url, headers={"User-Agent": f"TalkBack/{VERSION}"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"连不上学习中枢（{getattr(e, 'reason', e)}）")
+    except Exception as e:
+        raise RuntimeError(f"学习中枢返回异常（{e}）")
+
+
+def list_openmaic_classes(hub: str, force: bool = False) -> list[dict]:
+    now = time.time()
+    with _CACHE_LOCK:
+        cached = _CLASS_LIST_CACHE["data"]
+        if not force and cached is not None and now - _CLASS_LIST_CACHE["at"] < _CACHE_TTL:
+            return cached
+    data = hub_get_json(f"{hub}/api/hub/units", timeout=12)
+    out = []
+    for c in data.get("classes") or []:
+        if not isinstance(c, dict) or not c.get("classId"):
+            continue
+        kb = c.get("kb") or {}
+        out.append({
+            "id": str(c["classId"]),
+            "title": str(c.get("title") or "未命名课堂"),
+            "subject": str(c.get("subject") or ""),
+            "syncedAt": str(c.get("syncedAt") or ""),
+            "docs": int(kb.get("totalDocs") or 0),
+        })
+    with _CACHE_LOCK:
+        _CLASS_LIST_CACHE["at"] = now
+        _CLASS_LIST_CACHE["data"] = out
+    return out
+
+
+def _split_sections(md: str) -> list[dict]:
+    """把 OpenMAIC 渲染的 Markdown 按 `## N. 标题` 切成小节"""
+    sections: list[dict] = []
+    cur = None
+    for line in str(md or "").splitlines():
+        m = _HEADING_RE.match(line.strip())
+        if m:
+            cur = {"n": int(m.group(1)), "title": m.group(2).strip(), "lines": []}
+            sections.append(cur)
+        elif cur is not None:
+            cur["lines"].append(line.rstrip())
+    return sections
+
+
+def _doc_by_prefix(docs: dict, prefix: str) -> str:
+    for k, v in (docs or {}).items():
+        if str(k).startswith(prefix) and isinstance(v, str):
+            return v
+    return ""
+
+
+def build_class_from_export(class_id: str, data: dict) -> dict:
+    docs = data.get("documents") or {}
+    scenes_md = _doc_by_prefix(docs, "openmaic-scenes")
+    notes_md = _doc_by_prefix(docs, "openmaic-notes")
+
+    title = ""
+    first = next((ln for ln in scenes_md.splitlines() if ln.strip()), "")
+    if first.startswith("# "):
+        title = first[2:].split("·", 1)[0].strip()
+    unit = data.get("unit") or {}
+    kb_desc = str((unit.get("kb") or {}).get("description") or "")
+    if not title and kb_desc.startswith("OpenMAIC 课堂："):
+        title = kb_desc.split("：", 1)[1].strip()
+    if not title:
+        title = str(unit.get("title") or "OpenMAIC 课堂")
+
+    # 每页要点条目（notes 里 "- " 开头的行；比 scenes 的「要点：…；…」更好读）
+    notes_points: dict[int, list[str]] = {}
+    for sec in _split_sections(notes_md):
+        items = []
+        for ln in sec["lines"]:
+            t = ln.strip()
+            if t.startswith(("- ", "* ", "· ")):
+                s = t[2:].strip()
+                if s and s not in items:
+                    items.append(s)
+        if items:
+            notes_points[sec["n"]] = items
+
+    slides = []
+    for sec in _split_sections(scenes_md):
+        n = sec["n"]
+        points_txt: list[str] = []
+        speech: list[str] = []
+        screen: list[str] = []
+        note = ""
+        for ln in sec["lines"]:
+            t = ln.strip()
+            if not t:
+                continue
+            if t.startswith("要点："):
+                points_txt.append(t[3:].strip())
+            elif t.startswith("讲解："):
+                speech.append(t[3:].strip())
+            elif t.startswith("画面文字："):
+                screen.append(t[6:].strip())
+            elif t.startswith(">"):
+                v = t.lstrip("> ").strip()
+                if v.startswith("备注："):
+                    v = v[3:].strip()
+                note = (note + " " + v).strip()
+        points = notes_points.get(n) or []
+        if not points:
+            joined = " ".join(points_txt)
+            points = [x.strip() for x in re.split(r"[；;]", joined) if x.strip()]
+        slides.append({
+            "n": n,
+            "title": sec["title"],
+            "points": points[:12],
+            "speech": " ".join(speech)[:1800],
+            "screen": " ".join(screen)[:600],
+            "note": note[:220],
+        })
+    return {
+        "id": class_id,
+        "title": title,
+        "slides": slides,
+        "slideCount": len(slides),
+        "sourceUrl": f"http://localhost:3000/classroom/{class_id}",
+        "syncedAt": str(unit.get("syncedAt") or ""),
+    }
+
+
+def get_openmaic_class(hub: str, class_id: str, force: bool = False) -> dict:
+    now = time.time()
+    with _CACHE_LOCK:
+        hit = _CLASS_DETAIL_CACHE.get(class_id)
+        if not force and hit and now - hit[0] < _DETAIL_TTL:
+            return hit[1]
+    q = urllib.parse.quote(class_id, safe="")
+    data = hub_get_json(f"{hub}/api/hub/export?unitId={q}", timeout=20)
+    if not data.get("ok") or data.get("kind") != "class":
+        raise LookupError("class_not_synced")
+    info = build_class_from_export(class_id, data)
+    with _CACHE_LOCK:
+        _CLASS_DETAIL_CACHE[class_id] = (now, info)
+        if len(_CLASS_DETAIL_CACHE) > 80:
+            old = sorted(_CLASS_DETAIL_CACHE, key=lambda k: _CLASS_DETAIL_CACHE[k][0])[:20]
+            for k in old:
+                _CLASS_DETAIL_CACHE.pop(k, None)
     return info
 
 
@@ -259,7 +431,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- routes -----------------------------------------------------------
     def do_GET(self):
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
         if path == "/api/health":
             cfg = self.cfg
             self.send_json(
@@ -272,12 +445,38 @@ class Handler(BaseHTTPRequestHandler):
                     "hasKey": bool(cfg["key"]),
                     "model": cfg["model"],
                     "base": cfg["base"],
-                    "openmaic": openmaic_frame_info(cfg["openmaic"], self.server.server_port),
+                    "hub": cfg.get("hub", ""),
+                    "openmaic": openmaic_frame_info(cfg["openmaic"], self.server.server_port, cfg.get("owner", "")),
                 },
             )
             return
         if path == "/api/openmaic":
-            self.send_json(200, openmaic_frame_info(self.cfg["openmaic"], self.server.server_port))
+            self.send_json(200, openmaic_frame_info(self.cfg["openmaic"], self.server.server_port, self.cfg.get("owner", "")))
+            return
+        if path == "/api/openmaic/classes":
+            qs = parse_qs(parsed.query)
+            try:
+                classes = list_openmaic_classes(self.cfg.get("hub") or HUB_URL, force=("1" in qs.get("force", [])))
+                self.send_json(200, {"ok": True, "classes": classes})
+            except Exception as e:
+                self.send_json(200, {
+                    "ok": False, "error": "hub_unavailable", "classes": [],
+                    "message": f"读取不到 OpenMAIC 课堂列表：{e}。学习中枢（8001）在运行吗？",
+                })
+            return
+        if path == "/api/openmaic/class":
+            qs = parse_qs(parsed.query)
+            cid = (qs.get("id") or [""])[0].strip()
+            if not re.match(r"^[A-Za-z0-9_-]{3,80}$", cid):
+                self.send_json(400, {"ok": False, "error": "bad_id", "message": "缺少课堂 id。"})
+                return
+            try:
+                klass = get_openmaic_class(self.cfg.get("hub") or HUB_URL, cid, force=("1" in qs.get("force", [])))
+                self.send_json(200, {"ok": True, "klass": klass})
+            except LookupError:
+                self.send_json(404, {"ok": False, "error": "not_found", "message": "学习中枢里还没有这节课堂（等它同步完成，或到 OpenMAIC 里打开一次再试）。"})
+            except Exception as e:
+                self.send_json(200, {"ok": False, "error": "hub_unavailable", "message": f"读取不到课堂内容：{e}。学习中枢（8001）在运行吗？"})
             return
         self.serve_static(path)
 
