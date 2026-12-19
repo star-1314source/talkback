@@ -77,7 +77,7 @@
 ### 方式一：本地服务模式（推荐）
 
 ```bash
-git clone <你的仓库地址> talkback
+git clone https://github.com/star-1314source/talkback.git talkback
 cd talkback
 cp .env.example .env        # Windows 也可以直接复制文件
 # 编辑 .env，填入 TALKBACK_API_KEY=你的 DeepSeek Key（或任意 OpenAI 兼容 Key）
@@ -87,6 +87,8 @@ python server.py --open     # 或者 Windows 双击 start.bat，macOS/Linux 运�
 
 浏览器会自动打开 `http://127.0.0.1:8788`。API Key 留在 `.env` 里，只在本地转发，不会进入页面、也不会被提交到 Git（`.gitignore` 已忽略）。
 
+> 还没填 Key 也可以直接跳过 `.env` 这一步启动：页面照常打开，AI 相关功能会在调用时提示去配置 `.env`；示例报告、示例讲稿、「按行直接收」等不依赖模型的部分可以先体验。
+
 ### 想让「上课」页内嵌 OpenMAIC（可选）
 
 不装 OpenMAIC 也能用其余全部功能；想在内嵌课堂里上课，需要本机已经跑着 OpenMAIC（默认 `http://localhost:3000`），并让它允许被另一个端口嵌入——在它的 `.env.local` 末尾加一行，然后重启一次：
@@ -94,6 +96,8 @@ python server.py --open     # 或者 Windows 双击 start.bat，macOS/Linux 运�
 ```env
 ALLOWED_FRAME_ANCESTORS=http://127.0.0.1:8788 http://localhost:8788
 ```
+
+（用 `--port` 换了端口就把两处 `8788` 换成你的端口；「上课」页的提示会按当前端口自动给出这一行。）
 
 TalkBack 的「上课」页会自动探测并区分三种情况：**没启动**（给启动步骤）、**在线但未放行**（给上面这行配置和新窗口入口）、**可以内嵌**（直接显示课堂）。
 
@@ -183,9 +187,9 @@ v2.2 不再只是「参考 DeepTutor 的机制」，而是把本机跑着的 [De
 
 - **TalkBack → DeepTutor（全自动，不用手动点）**：档案页新增「DeepTutor 学习中枢」卡片（默认地址 `http://127.0.0.1:8001`）。每次新增讲回去报告 / 测验 / 错题 / 记忆 / 要点 / 资料 / 偏好，保存后约 2.5 秒**自动**把变化推给 DeepTutor（内容签名没变就不推）；**打开页面时也会自动检查并补推**（之前没推、上次失败、或换浏览器打开的数据都会补齐），失败后按 15→30→60 秒自动重试。卡片里的「同步全部专题」只作备用，正常不用点；自动同步默认开启。
 - **数据落到 DeepTutor 哪里**：每个专题变成 DeepTutor 知识库（6 类 Markdown 文档：知识清单与掌握情况、课程资料、笔记、报告、错题），同时写三层记忆（L1 证据 → L2 `talkback.md` 盲点 / 误区 → L3 偏好）和笔记本「讲回去 · 错题本」；掌握度（门槛 / 保持测试）和错题快照也记在中枢索引里。
-- **OpenMAIC → DeepTutor（每节课自动同步回去）**：`scripts/hub-watch.mjs` 守护进程每 15 秒扫描 OpenMAIC 的课堂表，新生成或更新过的课堂自动整理成大纲 / 逐幕讲义 / 要点笔记 / 课堂文字稿推送给 DeepTutor；`启动OpenMAIC.bat` 会自动启动它（单实例锁，DeepTutor 没开时安静等待重试）。标题和某个专题高度相似时会自动并入该专题知识库。
+- **OpenMAIC → DeepTutor（每节课自动同步回去，可选联动）**：如果你另外配了配套的 `hub-watch.mjs` 守护进程（属于本机学习中枢的额外脚本，**不在本仓库内**），它每 15 秒扫描 OpenMAIC 的课堂表，新生成或更新过的课堂自动整理成大纲 / 逐幕讲义 / 要点笔记 / 课堂文字稿推送给 DeepTutor。标题和某个专题高度相似时会自动并入该专题知识库。
 - **DeepTutor → 其他项目（统一读取）**：`GET /api/hub/context?unitId=&q=` 返回知识库命中（优先 DeepTutor RAG，不可用时降级词法检索）、L2 记忆条目（带引用）、L3 偏好、掌握度和错题；`GET /api/hub/export` 可导出专题；`GET /api/hub/units` 总览。TalkBack 的写题和讲评会先拉这份上下文，再与本地资料 / 记忆 / 画像合并后交给模型。
-- **一键后台守护**：整套服务（PostgreSQL、OpenMAIC、嵌入、DeepTutor 前后端、讲回去、自动同步）可用 `桌面/qiao/学习中枢后台/启动学习中枢.bat` 一键在后台启停，崩溃自动重启，状态 / 日志集中查看（见该目录 `README.md`）。
+- **一键后台守护（可选，不在本仓库内）**：整套服务（PostgreSQL、OpenMAIC、嵌入、DeepTutor 前后端、讲回去、自动同步）可以另用一个本机学习中枢后台守护脚本统一在后台启停、崩溃自动重启、集中看状态与日志。只用 TalkBack 的话不需要它，`python server.py` 就够了。
 - **降级**：DeepTutor 没开、没配嵌入模型都不影响讲回去正常使用——自动同步静默跳过并等下次重试；DeepTutor 的知识库没嵌入时退化为 `raw_only`，检索走镜像词法兜底。
 
 完整架构、接口表、存储位置、启动顺序与排查见 **[docs/DeepTutor学习中枢.md](docs/DeepTutor学习中枢.md)**；DeepTutor 仓库内对应说明是 `docs-for-dev/HUB.md`。
@@ -292,6 +296,7 @@ TalkBack/
 │       └── views/            # flow / classroom / studio / report / practice / review / archive
 ├── server.py                 # 零依赖本地服务：静态托管 + /api/health + /api/openmaic(+classes/class) + /api/chat 代理
 ├── start.bat / start.sh      # 一键启动
+├── 设计交接说明.md            # v2.4 界面/交互设计交接说明（给外部设计 AI 的背景与红线）
 ├── .env.example              # 配置样例（复制为 .env）
 ├── docs/
 │   ├── 创建思路.md            # 三引擎一闭环的架构与取舍
@@ -333,10 +338,10 @@ python -m py_compile server.py
 ## 常见问题
 
 **「上课」页显示「OpenMAIC 还没启动」？**
-它是一套独立的课堂应用（Next.js + PostgreSQL），要先在它自己的目录里启动（双击 `启动OpenMAIC.bat` 或 `pnpm dev`），等 `http://localhost:3000` 能打开，再回 TalkBack 点「重新检测」。也可以直接跳过这一步——在专题页手动记要点照样走通闭环。
+它是一套独立的课堂应用（Next.js + PostgreSQL，开源项目 [THU-MAIC/OpenMAIC](https://github.com/THU-MAIC/OpenMAIC)），要先在它自己的目录里启动（按它的 README，例如 `pnpm dev`；或者你本机的启动脚本），等 `http://localhost:3000` 能打开，再回 TalkBack 点「重新检测」。也可以直接跳过这一步——在专题页手动记要点照样走通闭环。
 
 **「上课」页显示「在线，但还不允许被内嵌」？**
-OpenMAIC 默认发 `frame-ancestors 'self'`，跨端口 iframe 会被浏览器拦。按页面提示在它的 `.env.local` 末尾加 `ALLOWED_FRAME_ANCESTORS=http://127.0.0.1:8788 http://localhost:8788` 并重启一次；不想重启就先点「在新窗口打开」。
+OpenMAIC 默认发 `frame-ancestors 'self'`，跨端口 iframe 会被浏览器拦。按页面提示在它的 `.env.local` 末尾加 `ALLOWED_FRAME_ANCESTORS=http://127.0.0.1:8788 http://localhost:8788`（用其他端口时把 8788 换成你的端口）并重启一次；不想重启就先点「在新窗口打开」。
 
 **重启 OpenMAIC 时报 `turbo-tasks internal panic`？**
 多半是上次进程被强杀把 Turbopack 缓存写坏了。关掉进程，删除它的 `.next` 目录再启动即可（只是缓存，不会动数据）。
@@ -372,7 +377,7 @@ v2.1 起「已掌握」要求分数 ≥80 **并且所有要点都过门槛**：�
 把讲义或笔记按段落粘进去即可（每段 1~3 句话最佳），没配 Key 也能检索和显示引用；配了 Key 后模型出题时会按编号 `[K#]` 引用命中段落。资料只存在本机浏览器，不会自动上传。
 
 **自动同步什么时候触发？DeepTutor 没开怎么办？**
-讲回去里每次保存学习记录（新报告、测验、错题、记忆、要点、资料、偏好）后约 2.5 秒自动推送，内容没变化不会重复推；**不用点任何按钮**——打开页面就会自动检查并补推之前没同步的或失败的，推送失败后还会按 15→30→60 秒自动重试。档案页卡片可查看上次同步时间、也可以关掉自动同步。DeepTutor 没开时自动同步会安静跳过（卡片上会提示上次没连上），等它启动后自动重试补推，不影响讲回去本身的使用。OpenMAIC 那边由 `scripts/hub-watch.mjs` 每 15 秒检查新生成 / 更新过的课堂（包括只改了某一幕的场景），DeepTutor 后端起好之后会自动补推。
+讲回去里每次保存学习记录（新报告、测验、错题、记忆、要点、资料、偏好）后约 2.5 秒自动推送，内容没变化不会重复推；**不用点任何按钮**——打开页面就会自动检查并补推之前没同步的或失败的，推送失败后还会按 15→30→60 秒自动重试。档案页卡片可查看上次同步时间、也可以关掉自动同步。DeepTutor 没开时自动同步会安静跳过（卡片上会提示上次没连上），等它启动后自动重试补推，不影响讲回去本身的使用。OpenMAIC 那边如果要「每节课自动同步回 DeepTutor」，需要你另外跑配套的 `hub-watch.mjs`（不在本仓库内）；不跑也不影响上面讲回去自己的同步。
 
 **DeepTutor 里的知识库状态显示 `raw_only`？**
 说明 DeepTutor 还没配好嵌入模型：文档已经以原文镜像存进去了，检索会自动走词法等兜底；按 [docs/DeepTutor学习中枢.md](docs/DeepTutor学习中枢.md) 配好本地嵌入服务后，重新打开页面（会自动补推）或点一次「同步全部专题到 DeepTutor」就会建索引变成 `indexed`。
@@ -398,7 +403,7 @@ v2.1 起「已掌握」要求分数 ≥80 **并且所有要点都过门槛**：�
 - [x] **v2.1** 三层可审计记忆（L1 证据 → L2 事实 / 合并 / 冲突 → L3 画像）
 - [x] **v2.1** 学习分析（7 天排期、知识库指标、操作日志）+ Anki TSV 导出
 - [x] **v2.2** 接入 DeepTutor 学习中枢：专题 / 报告 / 错题 / 记忆写入 DeepTutor 知识库、三层记忆与笔记本
-- [x] **v2.2** 自动同步：TalkBack 学习记录变化后自动推送；OpenMAIC 每节课生成 / 更新后自动推送（`hub-watch.mjs`）
+- [x] **v2.2** 自动同步：TalkBack 学习记录变化后自动推送；OpenMAIC 每节课生成 / 更新后自动推送（由本仓库外的配套守护脚本 `hub-watch.mjs` 完成）
 - [x] **v2.2** 出题与讲评回读 DeepTutor 上下文（知识库命中 + 跨项目记忆 + 长期画像）
 - [x] **v2.2** OpenMAIC 课堂与讲回去专题自动桥接（按标题自动并入专题知识库）
 - [ ] 导出 Anki `.apkg`（当前为 TSV，可直接导入）

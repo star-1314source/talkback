@@ -222,7 +222,7 @@ def _doc_by_prefix(docs: dict, prefix: str) -> str:
     return ""
 
 
-def build_class_from_export(class_id: str, data: dict) -> dict:
+def build_class_from_export(class_id: str, data: dict, base: str = "") -> dict:
     docs = data.get("documents") or {}
     scenes_md = _doc_by_prefix(docs, "openmaic-scenes")
     notes_md = _doc_by_prefix(docs, "openmaic-notes")
@@ -290,12 +290,12 @@ def build_class_from_export(class_id: str, data: dict) -> dict:
         "title": title,
         "slides": slides,
         "slideCount": len(slides),
-        "sourceUrl": f"http://localhost:3000/classroom/{class_id}",
+        "sourceUrl": f"{base.rstrip('/') if base else 'http://localhost:3000'}/classroom/{class_id}",
         "syncedAt": str(unit.get("syncedAt") or ""),
     }
 
 
-def get_openmaic_class(hub: str, class_id: str, force: bool = False) -> dict:
+def get_openmaic_class(hub: str, class_id: str, force: bool = False, base: str = "") -> dict:
     now = time.time()
     with _CACHE_LOCK:
         hit = _CLASS_DETAIL_CACHE.get(class_id)
@@ -305,7 +305,7 @@ def get_openmaic_class(hub: str, class_id: str, force: bool = False) -> dict:
     data = hub_get_json(f"{hub}/api/hub/export?unitId={q}", timeout=20)
     if not data.get("ok") or data.get("kind") != "class":
         raise LookupError("class_not_synced")
-    info = build_class_from_export(class_id, data)
+    info = build_class_from_export(class_id, data, base)
     with _CACHE_LOCK:
         _CLASS_DETAIL_CACHE[class_id] = (now, info)
         if len(_CLASS_DETAIL_CACHE) > 80:
@@ -471,7 +471,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(400, {"ok": False, "error": "bad_id", "message": "缺少课堂 id。"})
                 return
             try:
-                klass = get_openmaic_class(self.cfg.get("hub") or HUB_URL, cid, force=("1" in qs.get("force", [])))
+                klass = get_openmaic_class(self.cfg.get("hub") or HUB_URL, cid, force=("1" in qs.get("force", [])), base=self.cfg.get("openmaic", ""))
                 self.send_json(200, {"ok": True, "klass": klass})
             except LookupError:
                 self.send_json(404, {"ok": False, "error": "not_found", "message": "学习中枢里还没有这节课堂（等它同步完成，或到 OpenMAIC 里打开一次再试）。"})

@@ -3,6 +3,8 @@
 > 目标：**用本机的 DeepTutor 当骨架**，讲回去 TalkBack 和 OpenMAIC 都接进去——
 > 接入的数据不是另存一份，而是写进 DeepTutor 的原生存储（知识库 / 三层记忆 / 笔记本），
 > 被 DeepTutor 真正处理（切块、建索引、RAG 检索、带引用）；DeepTutor 里的数据也能被其他项目读走。
+>
+> 说明：本文提到的 `学习中枢后台/`、`启动OpenMAIC.bat`、`scripts/hub-watch.mjs` 等都是作者本机另配的脚本，**不在本仓库内**；这一整套联动是可选的，只装 TalkBack 不需要它们。
 
 ---
 
@@ -124,7 +126,7 @@ OpenMAIC 的课堂存在 PostgreSQL 的 `document_stages`（名称 / 时间）�
 
 ### 5.1 一键后台守护（推荐）
 
-整套服务已经收编成一个后台程序：**`桌面/qiao/学习中枢后台/`**（说明见该目录 `README.md`，主程序 `hubd.py`，纯 Python 标准库、无窗口后台运行）。
+整套服务可以收编成一个后台程序：**`学习中枢后台/`**（属于本机另配的守护脚本，**不在本仓库内**；主程序 `hubd.py`，纯 Python 标准库、无窗口后台运行）。
 
 | 双击文件 | 作用 |
 | --- | --- |
@@ -169,7 +171,7 @@ OpenMAIC 的课堂存在 PostgreSQL 的 `document_stages`（名称 / 时间）�
 
 ## 7. 怎么验证（可复跑）
 
-端到端验证脚本（Playwright + 真实服务）放在本机 `桌面/qiao/TalkBack_Hub_验证/` 下（`_tb_hub_e2e.mjs`、`_tb_hub_autosync.mjs`、`_tb_hub_practice.mjs`，结果 JSON 与截图同目录），运行时需要 1/2/4/5/6 都在线：
+端到端验证脚本（Playwright + 真实服务）放在本机测试目录下（`_tb_hub_e2e.mjs`、`_tb_hub_autosync.mjs`、`_tb_hub_practice.mjs`，结果 JSON 与截图同目录，**不在本仓库内**），运行时需要 1/2/4/5/6 都在线：
 
 | 脚本 | 验证内容 | 最近结果 |
 | --- | --- | --- |

@@ -1,6 +1,6 @@
 # DeepTutor 学习机制对照 · v2.0 缺口 → v2.1 补齐
 
-> 对照来源：`qiao/讲解复盘/DeepTutor_功能对比.html`（对照 DeepTutor，HKUDS，arXiv:2604.26962）以及本仓库 v2.0 / v2.1 实际代码。
+> 对照来源：本机笔记 `讲解复盘/DeepTutor_功能对比.html`（对照 DeepTutor，HKUDS，arXiv:2604.26962）以及本仓库 v2.0 / v2.1 实际代码。
 > 只写「机制有没有落地、落在哪个函数、怎么验收、边界在哪」；不比较界面与 star 数。
 
 ## 一、一眼看结论

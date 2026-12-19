@@ -78,8 +78,8 @@ function offlineHTML(url) {
       <h3>OpenMAIC 还没启动</h3>
       <p>它是一套独立的课堂应用（Next.js + PostgreSQL），需要在本机先跑起来，这里才会出现课堂画面。</p>
       <ol class="ce-steps">
-        <li>双击桌面的 <code>启动OpenMAIC.bat</code></li>
-        <li>等浏览器打开 <code>${esc(url)}</code>，说明它准备好了</li>
+        <li>在 OpenMAIC 自己的目录里启动它（按它的 README，例如 <code>pnpm dev</code>）</li>
+        <li>等 <code>${esc(url)}</code> 能打开，说明它准备好了</li>
         <li>回到这里点「重新检测」</li>
       </ol>
       <div class="ce-actions">
@@ -87,6 +87,12 @@ function offlineHTML(url) {
         <a class="btn ghost sm" href="#/practice">先跳过，去写题</a>
       </div>
     </div>`;
+}
+
+/** 当前 TalkBack 页面的来源（127.0.0.1 / localhost 两个写法都列上），用于 frame-ancestors 提示 */
+function allowOrigins() {
+  const p = location.port ? ':' + location.port : '';
+  return `http://127.0.0.1${p} http://localhost${p}`;
 }
 
 function blockedHTML(url, info) {
@@ -97,8 +103,8 @@ function blockedHTML(url, info) {
       <h3>OpenMAIC 在线，但还不允许被内嵌</h3>
       <p>OpenMAIC 的 CSP 默认是 <code>frame-ancestors 'self'</code>，只允许它自己嵌自己。TalkBack 跑在另一个端口，所以浏览器会拦下这个画框。</p>
       <ol class="ce-steps">
-        <li>打开 <code>qiao\\OpenMAIC\\.env.local</code>，在末尾加一行：<br><code class="ce-code">ALLOWED_FRAME_ANCESTORS=http://127.0.0.1:8788 http://localhost:8788</code></li>
-        <li>重启一次 OpenMAIC（关掉它的窗口，再双击 <code>启动OpenMAIC.bat</code>）</li>
+        <li>打开 OpenMAIC 目录下的 <code>.env.local</code>（没有就新建），在末尾加一行：<br><code class="ce-code">ALLOWED_FRAME_ANCESTORS=${allowOrigins()}</code></li>
+        <li>重启一次 OpenMAIC（在它的终端里停掉再重新启动），让新配置生效</li>
         <li>回到这里点「重新检测」；不想重启也可以先在新窗口上课</li>
       </ol>
       <div class="muted" style="font-size:12px;margin-top:4px">当前 frame-ancestors：<code>${esc(anc)}</code></div>
