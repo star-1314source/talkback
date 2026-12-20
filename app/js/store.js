@@ -81,10 +81,22 @@ function normalizeState() {
 }
 
 export function load() {
+  let data = null;
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const data = JSON.parse(raw);
+    if (raw) data = JSON.parse(raw);
+  } catch (e) {
+    console.warn('[store] 本地数据读取失败，尝试用上一份备份恢复', e);
+  }
+  if (!data || typeof data !== 'object') {
+    // 主存档损坏 / 半截写入时，退回上一次保存前的备份，而不是把全部记录当成空白
+    try {
+      const bak = localStorage.getItem(KEY + '.bak');
+      if (bak) data = JSON.parse(bak);
+    } catch { data = null; }
+  }
+  try {
+    if (data && typeof data === 'object') {
       Object.assign(state, defaults(), data);
       state.settings = Object.assign(defaults().settings, data.settings || {});
       normalizeState();
@@ -104,22 +116,40 @@ function notifyPersist() {
   try { persistHook(); } catch (e) { /* 自动同步出错不影响本地保存 */ }
 }
 
+function writeState(raw) {
+  const bakKey = KEY + '.bak';
+  try {
+    // 写之前把上一份完好的存档留作 .bak：万一写盘中途出岔子，还能退回上一份
+    const prev = localStorage.getItem(KEY);
+    let backed = false;
+    if (prev && prev !== raw) {
+      try { localStorage.setItem(bakKey, prev); backed = true; } catch { /* 空间紧就不留备份，主存档要紧 */ }
+    }
+    try {
+      localStorage.setItem(KEY, raw);
+    } catch (e) {
+      if (!backed) throw e;
+      // 主存档写不进去（多半是配额）：先把备份让出来，再写主存档
+      try { localStorage.removeItem(bakKey); } catch { /* ignore */ }
+      localStorage.setItem(KEY, raw);
+    }
+  } catch (e) {
+    console.warn('[store] 保存失败（可能是空间已满）', e);
+  }
+}
+
 export function save() {
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    try {
-      localStorage.setItem(KEY, JSON.stringify(state));
-    } catch (e) {
-      console.warn('[store] 保存失败（可能是空间已满）', e);
-    }
+    try { writeState(JSON.stringify(state)); } catch (e) { console.warn('[store] 保存失败', e); }
     notifyPersist();
   }, 60);
 }
 
 export function saveNow() {
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
-  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { console.warn(e); }
+  try { writeState(JSON.stringify(state)); } catch (e) { console.warn(e); }
   notifyPersist();
 }
 
@@ -1182,6 +1212,7 @@ export function importBackup(text) {
 
 export async function resetAll() {
   localStorage.removeItem(KEY);
+  localStorage.removeItem(KEY + '.bak');
   Object.assign(state, defaults());
   try {
     const db = await openDB();

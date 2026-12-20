@@ -1,6 +1,6 @@
 // 录制棚 · 讲回去：摄像头录制 + 实时转写 + 导入已录好的视频/录音 + 手写笔记识别 + 交给 AI 学生
 import {
-  state, currentUnit, getUnit, createUnit, saveReport, putVideo, addSeconds, log, setCurrentUnit,
+  state, currentUnit, getUnit, createUnit, saveReport, putVideo, getVideo, delVideo, addSeconds, log, setCurrentUnit,
   updateUnit, setSetting, memoryPrompt, profilePrompt, kbSearch,
 } from '../store.js';
 import { askFeedback, aiReady, aiStatusText, ocrHandwriting } from '../ai.js';
@@ -34,6 +34,45 @@ const S = {
 let unmounted = false;
 let keyHandler = null;
 let asrSeq = 0;
+
+/* ---------- 导入草稿：视频先落盘，卡顿/刷新/崩溃后回来还能接着用 ----------
+   导入的视频一进来就写进 IndexedDB（draft_import），讲稿、时长记在 localStorage 的草稿元信息里；
+   转写再久、页面被刷新或崩掉，再回到「讲回去」会自动找回它。让 AI 听完（存成报告）或用户主动
+   重录/改文字稿时，才清掉这份草稿。 */
+const DRAFT_VIDEO_KEY = 'draft_import';
+const DRAFT_META_KEY = 'talkback.import.draft';
+let draftTimer = null;
+
+function readDraftMeta() {
+  try {
+    const m = JSON.parse(localStorage.getItem(DRAFT_META_KEY) || 'null');
+    return m && typeof m === 'object' ? m : null;
+  } catch { return null; }
+}
+function writeDraftMeta(meta) {
+  try {
+    if (meta) localStorage.setItem(DRAFT_META_KEY, JSON.stringify(meta));
+    else localStorage.removeItem(DRAFT_META_KEY);
+  } catch { /* ignore */ }
+}
+function draftMetaFromState() {
+  return {
+    name: S.importName || '导入的讲解', audioOnly: !!S.audioOnly, durationSec: Math.round(S.durationSec || 0),
+    transcript: S.transcript || '', topic: S.topic || '', at: Date.now(),
+  };
+}
+/** 讲稿 / 时长有变化时把草稿元信息跟上（防抖，避免每敲一个字写一次）；没有草稿就什么都不做 */
+function syncDraftMeta(now = false) {
+  if (!readDraftMeta()) return;
+  if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
+  const write = () => { if (readDraftMeta()) writeDraftMeta(draftMetaFromState()); };
+  if (now) write(); else draftTimer = setTimeout(() => { draftTimer = null; write(); }, 400);
+}
+async function clearDraft() {
+  if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
+  writeDraftMeta(null);
+  await delVideo(DRAFT_VIDEO_KEY);
+}
 
 const IMPORT_ACCEPT = 'video/*,audio/*,.mp4,.m4v,.mov,.webm,.mkv,.avi,.mp3,.m4a,.wav,.aac,.ogg,.flac';
 
@@ -681,6 +720,7 @@ export async function render(page, params) {
     try {
       S.speechFinal = ''; S.interim = ''; S.transcript = ''; S.elapsed = 0; S.checked.clear();
       S.importName = '';
+      clearDraft().catch(() => {});
       setAsrProgress(null);
       paintLive();
       await S.rec.start();
@@ -731,6 +771,7 @@ export async function render(page, params) {
       if (S.previewUrl) { URL.revokeObjectURL(S.previewUrl); S.previewUrl = ''; }
       S.blob = null; S.transcript = ''; S.durationSec = 0; S.speechFinal = ''; S.interim = ''; S.importName = '';
       trEdit.value = ''; live.innerHTML = '';
+      clearDraft().catch(() => {});
       hidePlace();
       await initCamera();
       return;
@@ -751,6 +792,7 @@ export async function render(page, params) {
     S.typedMode = true;
     S.blob = null;
     S.importName = '';
+    clearDraft().catch(() => {});
     releaseCamera();
     S.phase = 'review';
     S.durationSec = 0;
@@ -793,6 +835,13 @@ export async function render(page, params) {
     syncUI();
     hidePlace();
     updateGoMeta();
+    // 先把视频落盘（IndexedDB）+ 记下草稿元信息，再开始转写：
+    // 转写再久、页面被刷新或崩掉，回来都能自动找回这段视频和已转写的讲稿
+    let persisted = true;
+    try { await putVideo(DRAFT_VIDEO_KEY, file); }
+    catch (e) { persisted = false; console.warn('[draft] 视频落盘失败', e); }
+    writeDraftMeta(draftMetaFromState());
+    if (!persisted) toast('视频没能存到浏览器本地：转写期间尽量别关页面，让 AI 听完存成报告才稳妥', 'err', 5200);
     await runTranscription(`已导入「${file.name}」，正在自动转写…`);
   }
 
@@ -825,7 +874,8 @@ export async function render(page, params) {
             setAsrProgress(10 + (p.percent || 0) * 0.28, p.text || '正在准备语音模型…', false);
             setSpeechStatus('on', '正在准备本地语音模型…');
           } else if (p.phase === 'asr') {
-            setAsrProgress(42, p.text || '正在听写…', true);
+            const known = typeof p.percent === 'number';
+            setAsrProgress(known ? 42 + p.percent * 0.53 : 42, p.text || '正在听写…', !known);
             setSpeechStatus('on', p.text || '正在听写…');
           }
         },
@@ -835,6 +885,7 @@ export async function render(page, params) {
       S.transcript = res.text || '';
       trEdit.value = S.transcript;
       setAsrProgress(null);
+      syncDraftMeta(true); // 讲稿落进草稿：刷新/崩溃后找回视频时，讲稿也一起回来
       if (S.transcript) {
         const c = counters(S.transcript, S.durationSec);
         setSpeechStatus('idle', `转写完成：${c.chars} 字，建议对照音视频快速校对一遍`);
@@ -1041,6 +1092,7 @@ export async function render(page, params) {
         imported: !!S.importName, feedback: fb, score: fb.overall, answers: {}, openmaic,
       };
       saveReport(report);
+      clearDraft().catch(() => {}); // 已存成报告（视频另存在 vid_<id> 下），导入草稿可以清掉了
       addSeconds(S.durationSec);
       hideAnalyzing();
       S.phase = 'done';
@@ -1092,6 +1144,7 @@ export async function render(page, params) {
     S.transcript = trEdit.value;
     updateCounters();
     updateGoMeta();
+    syncDraftMeta();
   });
 
   notesEdit.addEventListener('input', () => {
@@ -1160,31 +1213,79 @@ export async function render(page, params) {
   };
   document.addEventListener('keydown', keyHandler);
 
+  /** 上次导入的视频还在草稿里就自动接回来：回到回放 + 讲稿（含已转写的文字），不用重新导入 */
+  async function restoreDraft() {
+    const m = readDraftMeta();
+    if (!m || S.blob) return false;
+    let blob = null;
+    try { blob = await getVideo(DRAFT_VIDEO_KEY); } catch { blob = null; }
+    if (unmounted) return false;
+    if (!blob) {
+      writeDraftMeta(null);
+      toast('上次导入的视频没能找回来（本地缓存可能被清了），重新导入一次就行', 'err', 4600);
+      return false;
+    }
+    asrSeq++;
+    releaseCamera();
+    S.typedMode = false;
+    S.blob = blob;
+    S.importName = m.name || '导入的讲解';
+    S.audioOnly = !!m.audioOnly || /^audio\//.test(blob.type || '');
+    S.transcript = m.transcript || '';
+    S.speechFinal = S.transcript; S.interim = '';
+    S.durationSec = Number(m.durationSec) || 0;
+    S.elapsed = 0;
+    S.transcribing = false;
+    S.checked.clear();
+    if (!S.topic && m.topic && !S.unitId) {
+      S.topic = m.topic;
+      const ti = $('in-topic'); if (ti) ti.value = m.topic;
+    }
+    if (S.previewUrl) URL.revokeObjectURL(S.previewUrl);
+    S.previewUrl = URL.createObjectURL(blob);
+    S.phase = 'review';
+    paintLive();
+    trEdit.value = S.transcript;
+    fitImportedStage();
+    syncUI();
+    hidePlace();
+    updateGoMeta();
+    setSpeechStatus('idle', S.transcript
+      ? '已找回上次导入的视频和讲稿，接着校对或让 AI 听'
+      : '已找回上次导入的视频；讲稿还没转写，点「重新转写」听写一遍');
+    toast(S.transcript ? '上次导入的视频和讲稿都还在，接着来' : '上次导入的视频还在，讲稿还没转写');
+    return true;
+  }
+
   syncUI();
   paintPpt();
   loadPpt();
-  if (!S.unit) {
-    S.phase = 'setup';
-    setPlace(`
-      <div class="ph-ico">${icon('camera')}</div>
-      <b>准备好了吗？</b>
-      <span>点红色按钮开始讲，也可以导入已经录好的讲解视频。</span>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
-        <button class="btn sm" id="btn-start-cam" type="button">${icon('camera')} 打开摄像头</button>
-        <button class="btn sm ghost" id="btn-import-place0" type="button">${icon('upload')} 导入视频 / 录音</button>
-        <button class="btn sm ghost" id="btn-typed3" type="button">${icon('fileText')} 用文字讲稿</button>
-      </div>`);
-    $('btn-start-cam')?.addEventListener('click', initCamera);
-    $('btn-import-place0')?.addEventListener('click', pickMedia);
-    $('btn-typed3')?.addEventListener('click', () => {
-      const t = $('in-topic').value.trim();
-      if (t) { S.topic = t; try { const u = createUnit({ subject: '其他', title: t }); S.unit = u; S.unitId = u.id; S.subject = u.subject; $('free-sub').textContent = u.subject; } catch { /* ignore */ } }
-      enterTypedMode();
-    });
-    // 无专题时：若已经填了主题，点录制按钮时自动建专题
-  } else {
-    initCamera();
-  }
+  (async () => {
+    const restored = await restoreDraft();
+    if (unmounted || restored) return;
+    if (!S.unit) {
+      S.phase = 'setup';
+      setPlace(`
+        <div class="ph-ico">${icon('camera')}</div>
+        <b>准备好了吗？</b>
+        <span>点红色按钮开始讲，也可以导入已经录好的讲解视频。</span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+          <button class="btn sm" id="btn-start-cam" type="button">${icon('camera')} 打开摄像头</button>
+          <button class="btn sm ghost" id="btn-import-place0" type="button">${icon('upload')} 导入视频 / 录音</button>
+          <button class="btn sm ghost" id="btn-typed3" type="button">${icon('fileText')} 用文字讲稿</button>
+        </div>`);
+      $('btn-start-cam')?.addEventListener('click', initCamera);
+      $('btn-import-place0')?.addEventListener('click', pickMedia);
+      $('btn-typed3')?.addEventListener('click', () => {
+        const t = $('in-topic').value.trim();
+        if (t) { S.topic = t; try { const u = createUnit({ subject: '其他', title: t }); S.unit = u; S.unitId = u.id; S.subject = u.subject; $('free-sub').textContent = u.subject; } catch { /* ignore */ } }
+        enterTypedMode();
+      });
+      // 无专题时：若已经填了主题，点录制按钮时自动建专题
+    } else {
+      initCamera();
+    }
+  })();
 }
 
 export function unmount() {

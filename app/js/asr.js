@@ -1,73 +1,45 @@
-// 讲回去 TalkBack · 本地语音转写：Whisper 在浏览器里跑（transformers.js + ONNX Runtime WASM）
+// 讲回去 TalkBack · 本地语音转写入口（主线程侧）
+//   1. decodeTo16k：用浏览器自带解码器把音/视频解成 16kHz 单声道 Float32（异步、不占主线程）
+//   2. 听写：交给 asr.worker.js 在后台线程跑 Whisper（transformers.js + ONNX Runtime WASM），
+//      主线程不再被推理冻住——导入视频时界面照样能点、能滚、能换页。
 // 不需要任何 API Key，音频不会离开本机；只有模型文件首次从 hf-mirror.com 下载并缓存。
-import { Converter } from '../vendor/opencc/t2cn.js';
+export { ASR_MODELS, DEFAULT_ASR_MODEL, isModelLoaded } from './asr-engine.js';
+import { ASR_MODELS, DEFAULT_ASR_MODEL } from './asr-engine.js';
 
-export const ASR_MODELS = {
-  tiny: { id: 'Xenova/whisper-tiny', label: '极速 tiny', size: '约 45 MB', desc: '最快最省流量，准确率一般' },
-  base: { id: 'Xenova/whisper-base', label: '标准 base', size: '约 82 MB', desc: '速度和准确率均衡，中文偶尔出繁体' },
-  small: { id: 'Xenova/whisper-small', label: '精细 small', size: '约 255 MB', desc: '中文更准、带标点（推荐）' },
-};
-export const DEFAULT_ASR_MODEL = 'small';
+let worker = null;
+let seq = 0;
+const pending = new Map();
 
-const REMOTE_HOST = 'https://hf-mirror.com/';
-
-let tfPromise = null;
-const pipes = new Map();
-
-function loadTF() {
-  if (!tfPromise) {
-    tfPromise = (async () => {
-      const tf = await import('../vendor/transformers/transformers.min.js');
-      const env = tf.env;
-      env.allowLocalModels = false;
-      env.allowRemoteModels = true;
-      env.remoteHost = REMOTE_HOST;
-      // 运行时 wasm 用本地 vendor 里的那份，不走外网 CDN
-      env.backends.onnx.wasm.wasmPaths = new URL('../vendor/transformers/', import.meta.url).href;
-      env.backends.onnx.wasm.numThreads = 1;
-      return tf;
-    })();
-  }
-  return tfPromise;
+function failAll(err) {
+  const e = err instanceof Error ? err : new Error(String(err));
+  for (const p of pending.values()) p.reject(e);
+  pending.clear();
 }
 
-let t2sFn = null;
-function toSimplified(text) {
-  if (!text) return '';
-  if (!t2sFn) {
-    try {
-      const conv = Converter({ from: 't', to: 'cn' });
-      t2sFn = (s) => conv(s);
-    } catch { t2sFn = (s) => s; }
-  }
-  try { return t2sFn(text); } catch { return text; }
-}
-
-function fileLabel(file) {
-  if (!file) return '资源';
-  if (/encoder/i.test(file)) return '编码器';
-  if (/decoder/i.test(file)) return '解码器';
-  if (/tokenizer|vocab|merges/i.test(file)) return '词表';
-  return file.split('/').pop();
-}
-
-async function getPipeline(modelKey, onProgress) {
-  const meta = ASR_MODELS[modelKey] || ASR_MODELS[DEFAULT_ASR_MODEL];
-  if (pipes.has(meta.id)) return pipes.get(meta.id);
-  const tf = await loadTF();
-  const pipe = await tf.pipeline('automatic-speech-recognition', meta.id, {
-    dtype: 'q8',
-    device: 'wasm',
-    progress_callback: (p) => {
-      if (!onProgress) return;
-      if (p && p.status === 'progress' && p.file) {
-        const pct = p.total ? Math.round((p.loaded / p.total) * 100) : 0;
-        onProgress({ file: p.file, label: fileLabel(p.file), loaded: p.loaded || 0, total: p.total || 0, percent: pct });
-      }
-    },
-  });
-  pipes.set(meta.id, pipe);
-  return pipe;
+function getWorker() {
+  if (worker) return worker;
+  const w = new Worker(new URL('./asr.worker.js', import.meta.url), { type: 'module' });
+  w.onmessage = (e) => {
+    const m = e.data || {};
+    const p = pending.get(m.id);
+    if (!p) return;
+    if (m.type === 'progress') {
+      try { p.onProgress(m); } catch { /* ignore */ }
+    } else if (m.type === 'done') {
+      pending.delete(m.id);
+      p.resolve(m);
+    } else {
+      pending.delete(m.id);
+      p.reject(new Error(m.message || '转写失败'));
+    }
+  };
+  w.onerror = (e) => {
+    const err = new Error((e && e.message) || '转写线程启动失败');
+    if (worker === w) { try { w.terminate(); } catch { /* ignore */ } worker = null; }
+    failAll(err);
+  };
+  worker = w;
+  return w;
 }
 
 /** 把任意音/视频文件解成 16 kHz 单声道 Float32 采样 */
@@ -77,7 +49,7 @@ export async function decodeTo16k(blob) {
   const ac = new AC();
   let decoded;
   try {
-    decoded = await ac.decodeAudioData(arr.slice(0));
+    decoded = await ac.decodeAudioData(arr);
   } catch (e) {
     try { ac.close(); } catch { /* ignore */ }
     throw new Error('浏览器解不开这个文件的音轨（可能是特殊编码或没有声音）——试试转成 mp4 / mp3 再导入');
@@ -95,7 +67,7 @@ export async function decodeTo16k(blob) {
 }
 
 /**
- * 转写一段音视频 Blob。
+ * 转写一段音/视频 Blob。
  * @param {Blob} blob
  * @param {{ model?: string, onProgress?: (p: object) => void }} opts
  * @returns {Promise<{ text: string, duration: number }>}
@@ -115,29 +87,38 @@ export async function transcribeBlob(blob, { model = DEFAULT_ASR_MODEL, onProgre
   }
 
   onProgress({ phase: 'model', percent: 0, text: `正在准备本地语音模型（${meta.label}，${meta.size}）…` });
+  const id = ++seq;
   let lastPaint = 0;
-  const pipe = await getPipeline(modelKey, (p) => {
-    const now = Date.now();
-    if (now - lastPaint < 120 && p.percent < 100) return;
-    lastPaint = now;
-    onProgress({
-      phase: 'model', percent: p.percent,
-      text: `首次使用需下载语音模型（${meta.size}，只下这一次）：${p.label} ${p.percent}%`,
+  const res = await new Promise((resolve, reject) => {
+    pending.set(id, {
+      resolve,
+      reject,
+      onProgress(p) {
+        if (p.phase === 'model') {
+          const now = Date.now();
+          if (now - lastPaint < 120 && p.percent < 100) return;
+          lastPaint = now;
+          onProgress({
+            phase: 'model', percent: p.percent,
+            text: `首次使用需下载语音模型（${meta.size}，只下这一次）：${p.label} ${p.percent}%`,
+          });
+        } else if (p.phase === 'asr') {
+          const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
+          onProgress({
+            phase: 'asr', percent: pct,
+            text: `模型就绪，正在听写第 ${p.done}/${p.total} 段（共 ${Math.round(duration)} 秒）…`,
+          });
+        }
+      },
     });
+    try {
+      // 把解码好的 16kHz 采样直接转交给 Worker（零拷贝），推理全程不占主线程
+      const w = getWorker();
+      w.postMessage({ cmd: 'transcribe', id, audio, model: modelKey }, [audio.buffer]);
+    } catch (err) {
+      pending.delete(id);
+      reject(err);
+    }
   });
-
-  onProgress({ phase: 'asr', percent: 0, text: `模型就绪，正在听写 ${Math.round(duration)} 秒的讲解…` });
-  const out = await pipe(audio, {
-    language: 'chinese',
-    task: 'transcribe',
-    chunk_length_s: 30,
-    stride_length_s: 5,
-  });
-  const text = toSimplified(String(out?.text || '').trim());
-  return { text, duration };
-}
-
-export function isModelLoaded(model = DEFAULT_ASR_MODEL) {
-  const meta = ASR_MODELS[model] || ASR_MODELS[DEFAULT_ASR_MODEL];
-  return pipes.has(meta.id);
+  return { text: res.text || '', duration };
 }
