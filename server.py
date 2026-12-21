@@ -34,7 +34,7 @@ from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parent
 APP_DIR = ROOT / "app"
-VERSION = "2.5.2"
+VERSION = "2.5.3"
 
 DEFAULT_BASE = "https://api.deepseek.com/v1"
 DEFAULT_MODEL = "deepseek-chat"
