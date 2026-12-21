@@ -1,6 +1,6 @@
 // 录制棚 · 讲回去：摄像头录制 + 实时转写 + 导入已录好的视频/录音 + 手写笔记识别 + 交给 AI 学生
 import {
-  state, currentUnit, getUnit, createUnit, saveReport, putVideo, getVideo, delVideo, addSeconds, log, setCurrentUnit,
+  state, currentUnit, getUnit, createUnit, saveReport, putVideo, getVideo, delVideo, delVideoByPrefix, addSeconds, log, setCurrentUnit,
   updateUnit, setSetting, memoryPrompt, profilePrompt, kbSearch,
 } from '../store.js';
 import { askFeedback, aiReady, aiStatusText, ocrHandwriting } from '../ai.js';
@@ -24,6 +24,8 @@ const S = {
   persona: 'peer', intensity: 'medium',
   transcript: '', interim: '', speechFinal: '',
   blob: null, durationSec: 0, audioOnly: false, previewUrl: '', importName: '',
+  // 草稿类型：'import' 导入的文件 / 'record' 摄像头或麦克风现场录制；draftName 是展示用名字
+  draftKind: 'import', draftName: '', draftParts: 0,
   transcribing: false, notesTimer: null, cueTimer: null,
   speechState: 'idle', speechText: '等待开始',
   camError: '', typedMode: false, checked: new Set(),
@@ -35,13 +37,23 @@ let unmounted = false;
 let keyHandler = null;
 let asrSeq = 0;
 
-/* ---------- 导入草稿：视频先落盘，卡顿/刷新/崩溃后回来还能接着用 ----------
-   导入的视频一进来就写进 IndexedDB（draft_import），讲稿、时长记在 localStorage 的草稿元信息里；
-   转写再久、页面被刷新或崩掉，再回到「讲回去」会自动找回它。让 AI 听完（存成报告）或用户主动
-   重录/改文字稿时，才清掉这份草稿。 */
+/* ---------- 草稿：视频/录音先落盘，卡顿、刷新、崩溃后回来还能接着用 ----------
+   不管是导入的视频，还是摄像头/麦克风现场录的，都先写进 IndexedDB（draft_import）；
+   录制过程中每秒把新分片存成 draft_import_p<i>，停止后再合并成一整段存回 draft_import。
+   讲稿、时长、类型记在 localStorage 的草稿元信息里。转写时每听完一段也会把文字同步进草稿，
+   所以转写再久、页面被刷新或崩掉，回来都能找回视频和已经转出来的文字。
+   让 AI 听完（存成报告）或用户主动重录/改文字稿时，才清掉这份草稿。 */
 const DRAFT_VIDEO_KEY = 'draft_import';
+const DRAFT_PART_PREFIX = 'draft_import_p';
 const DRAFT_META_KEY = 'talkback.import.draft';
 let draftTimer = null;
+// 所有草稿写盘串行执行，避免「录制分片还在写、停止后整段又写、清理又删」互相踩踏
+let draftChain = Promise.resolve();
+// 转写计时（让用户看得出还在跑，不是卡死）
+let asrNote = '';
+let asrTickTimer = null;
+
+function draftPartKey(i) { return `${DRAFT_PART_PREFIX}${i}`; }
 
 function readDraftMeta() {
   try {
@@ -55,11 +67,20 @@ function writeDraftMeta(meta) {
     else localStorage.removeItem(DRAFT_META_KEY);
   } catch { /* ignore */ }
 }
-function draftMetaFromState() {
-  return {
-    name: S.importName || '导入的讲解', audioOnly: !!S.audioOnly, durationSec: Math.round(S.durationSec || 0),
-    transcript: S.transcript || '', topic: S.topic || '', at: Date.now(),
-  };
+/** 正在录制 / 暂停时的实时讲稿（实时转写结果在 speechFinal / interim 里，还没并进 transcript） */
+function liveTranscriptText() {
+  if (S.phase === 'recording' || S.phase === 'paused') {
+    const live = [S.speechFinal, S.interim].filter(Boolean).join('');
+    if (live) return live;
+  }
+  return S.transcript || '';
+}
+function draftMetaFromState(overrides = {}) {
+  return Object.assign({
+    kind: S.draftKind || 'import', name: S.draftName || S.importName || '',
+    audioOnly: !!S.audioOnly, durationSec: Math.round(S.durationSec || S.elapsed || 0),
+    transcript: liveTranscriptText(), topic: S.topic || '', parts: Number(S.draftParts) || 0, at: Date.now(),
+  }, overrides);
 }
 /** 讲稿 / 时长有变化时把草稿元信息跟上（防抖，避免每敲一个字写一次）；没有草稿就什么都不做 */
 function syncDraftMeta(now = false) {
@@ -71,12 +92,76 @@ function syncDraftMeta(now = false) {
 async function clearDraft() {
   if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
   writeDraftMeta(null);
-  await delVideo(DRAFT_VIDEO_KEY);
+  const job = draftChain.catch(() => {}).then(async () => {
+    await delVideo(DRAFT_VIDEO_KEY);
+    await delVideoByPrefix(DRAFT_PART_PREFIX);
+  });
+  draftChain = job.catch(() => {});
+  try { await job; } catch { /* ignore */ }
+}
+
+/** 停止录制后：把整段视频存进草稿、写好元信息，并清掉边录边存的分片 */
+function saveRecordingDraft(blob) {
+  const job = draftChain.catch(() => {}).then(async () => {
+    let saved = false;
+    if (blob && blob.size > 0) {
+      try { await putVideo(DRAFT_VIDEO_KEY, blob); saved = true; } catch (e) { console.warn('[draft] 录制视频落盘失败', e); }
+    }
+    if (saved) {
+      S.draftParts = 0;
+      writeDraftMeta(draftMetaFromState({ parts: 0 }));
+      await delVideoByPrefix(DRAFT_PART_PREFIX);
+      return true;
+    }
+    // 整段落盘失败（如空间不够）：分片还在，元信息保留分片数量，恢复时按分片拼回
+    writeDraftMeta(draftMetaFromState({ parts: Number(S.draftParts) || 0 }));
+    return false;
+  });
+  draftChain = job.catch(() => {});
+  return job;
+}
+
+// 录制过程中每秒把新分片落一次盘：哪怕页面崩了、电脑重启，也能恢复出已经录下的部分
+function queueRecordingCheckpoint() {
+  if ((S.phase !== 'recording' && S.phase !== 'paused') || !S.rec) return;
+  let fresh = [];
+  try { fresh = S.rec.takeFreshChunks() || []; } catch { fresh = []; }
+  if (!fresh.length) { syncDraftMeta(); return; }
+  if (!S.draftName) {
+    S.draftName = `录制于 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
+  }
+  const batch = fresh.map((blob) => ({ i: S.draftParts++, blob }));
+  // 先写上元信息（哪怕分片还在排队写入），恢复时才知道有这份录制草稿
+  if (!readDraftMeta()) writeDraftMeta(draftMetaFromState());
+  const job = draftChain.catch(() => {}).then(async () => {
+    for (const item of batch) {
+      if (!item.blob || !item.blob.size) continue;
+      try { await putVideo(draftPartKey(item.i), item.blob); } catch (e) { console.warn('[draft] 录制分片落盘失败', e); break; }
+    }
+    // 已录制时长也在推进，元信息跟上（没有草稿时不要凭空写出来）
+    if (readDraftMeta()) writeDraftMeta(draftMetaFromState());
+  });
+  draftChain = job.catch(() => {});
 }
 
 const IMPORT_ACCEPT = 'video/*,audio/*,.mp4,.m4v,.mov,.webm,.mkv,.avi,.mp3,.m4a,.wav,.aac,.ogg,.flac';
 
+function startAsrClock() {
+  stopAsrClock();
+  const t0 = Date.now();
+  asrTickTimer = setInterval(() => {
+    if (!asrNote) return;
+    const el = document.getElementById('tp-text');
+    if (el) el.textContent = `${asrNote} · 已用 ${Math.max(0, Math.round((Date.now() - t0) / 1000))} 秒`;
+  }, 1000);
+}
+function stopAsrClock() {
+  if (asrTickTimer) { clearInterval(asrTickTimer); asrTickTimer = null; }
+}
+
 function resetState() {
+  stopAsrClock();
+  asrNote = '';
   if (S.previewUrl) { URL.revokeObjectURL(S.previewUrl); }
   if (S.analyzeTimer) { clearInterval(S.analyzeTimer); S.analyzeMask?.remove(); }
   if (S.notesTimer) { clearTimeout(S.notesTimer); S.notesTimer = null; }
@@ -85,6 +170,7 @@ function resetState() {
     rec: null, phase: 'setup', unitId: null, unit: null, topic: '', subject: '', goal: '', notes: '',
     persona: state.settings.persona || 'peer', intensity: state.settings.intensity || 'medium',
     transcript: '', interim: '', speechFinal: '', blob: null, durationSec: 0, audioOnly: false, previewUrl: '', importName: '',
+    draftKind: 'import', draftName: '', draftParts: 0,
     transcribing: false, notesTimer: null, cueTimer: null,
     speechState: 'idle', speechText: '等待开始', camError: '', typedMode: false, checked: new Set(),
     analyzeTimer: null, analyzeMask: null, elapsed: 0,
@@ -367,12 +453,14 @@ export async function render(page, params) {
     if (pct == null) {
       box.classList.add('hidden');
       $('tp-bar')?.classList.remove('indeterminate');
+      asrNote = '';
       return;
     }
     box.classList.remove('hidden');
     $('tp-bar').classList.toggle('indeterminate', !!indeterminate);
     if (!indeterminate) $('tp-fill').style.width = `${clamp(pct, 0, 100)}%`;
-    $('tp-text').textContent = text || '';
+    asrNote = text || '';
+    $('tp-text').textContent = asrNote;
   }
 
   function paintCues() {
@@ -667,6 +755,8 @@ export async function render(page, params) {
         const t = $('timer');
         if (t) t.textContent = fmtClock(sec);
         if (S.phase === 'recording') updateCounters();
+        // 录制中每秒把新分片写进草稿，防止崩溃 / 刷新把整段录制吞掉
+        if (S.phase === 'recording' || S.phase === 'paused') queueRecordingCheckpoint();
       },
       onState() { /* 由 phase 驱动 */ },
       onSpeech({ final, interim }) {
@@ -720,9 +810,13 @@ export async function render(page, params) {
     try {
       S.speechFinal = ''; S.interim = ''; S.transcript = ''; S.elapsed = 0; S.checked.clear();
       S.importName = '';
-      clearDraft().catch(() => {});
+      stopAsrClock();
       setAsrProgress(null);
       paintLive();
+      await clearDraft();
+      S.draftKind = 'record';
+      S.draftName = `录制于 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`;
+      S.draftParts = 0;
       await S.rec.start();
       S.phase = 'recording';
       setSpeechStatus('on', '正在实时转写，边说边出字');
@@ -752,7 +846,20 @@ export async function render(page, params) {
     S.previewUrl = S.blob ? URL.createObjectURL(S.blob) : '';
     S.phase = 'review';
     setSpeechStatus('idle', '已停止录制，可以在上面修改讲稿');
+    // 录制一结束就先落盘成草稿：接着转写 / 让 AI 听的过程中刷新或崩溃，也不会把视频弄丢
+    S.draftKind = 'record';
     syncUI();
+    if (S.blob) {
+      try {
+        const saved = await saveRecordingDraft(S.blob);
+        if (!saved && !unmounted) toast('这段录制没能存到本地草稿：先别刷新页面，点「让 AI 听」后才会长期保存', 'err', 4600);
+      } catch (e) {
+        console.warn('[draft] 保存录制草稿失败', e);
+      }
+    } else {
+      await clearDraft();
+    }
+    if (unmounted) return;
     showReviewPlace();
     if (charsOf(S.transcript) === 0) {
       // 没有转写结果（浏览器不支持 / 未授权语音识别）：给出示例入口
@@ -766,12 +873,13 @@ export async function render(page, params) {
   async function restartRecording() {
     if (S.phase === 'review') {
       // 丢弃当前 Take，重新打开摄像头
-      asrSeq++; S.transcribing = false; setAsrProgress(null);
+      asrSeq++; S.transcribing = false; setAsrProgress(null); stopAsrClock();
       $('btn-analyze').disabled = false;
       if (S.previewUrl) { URL.revokeObjectURL(S.previewUrl); S.previewUrl = ''; }
       S.blob = null; S.transcript = ''; S.durationSec = 0; S.speechFinal = ''; S.interim = ''; S.importName = '';
+      S.draftKind = 'import'; S.draftName = ''; S.draftParts = 0;
       trEdit.value = ''; live.innerHTML = '';
-      clearDraft().catch(() => {});
+      await clearDraft();
       hidePlace();
       await initCamera();
       return;
@@ -779,6 +887,9 @@ export async function render(page, params) {
     if (S.rec) {
       await S.rec.restart();
       S.speechFinal = ''; S.interim = ''; S.elapsed = 0; S.checked.clear();
+      S.transcript = '';
+      S.draftKind = 'record'; S.draftName = ''; S.draftParts = 0;
+      await clearDraft();
       paintLive();
       S.phase = 'ready';
       setSpeechStatus('idle', '已重置，点红色按钮重新开始');
@@ -787,11 +898,12 @@ export async function render(page, params) {
   }
 
   function enterTypedMode() {
-    asrSeq++; S.transcribing = false; setAsrProgress(null);
+    asrSeq++; S.transcribing = false; setAsrProgress(null); stopAsrClock();
     $('btn-analyze').disabled = false;
     S.typedMode = true;
     S.blob = null;
     S.importName = '';
+    S.draftKind = 'import'; S.draftName = ''; S.draftParts = 0;
     clearDraft().catch(() => {});
     releaseCamera();
     S.phase = 'review';
@@ -837,6 +949,8 @@ export async function render(page, params) {
     updateGoMeta();
     // 先把视频落盘（IndexedDB）+ 记下草稿元信息，再开始转写：
     // 转写再久、页面被刷新或崩掉，回来都能自动找回这段视频和已转写的讲稿
+    await clearDraft();
+    S.draftKind = 'import'; S.draftName = ''; S.draftParts = 0;
     let persisted = true;
     try { await putVideo(DRAFT_VIDEO_KEY, file); }
     catch (e) { persisted = false; console.warn('[draft] 视频落盘失败', e); }
@@ -852,6 +966,16 @@ export async function render(page, params) {
   }
 
   // ---------- 本地语音转写（Whisper） ----------
+  /** 每听完一段，就把「到目前为止的文字」实时填进讲稿并写进草稿 */
+  function applyAsrPartial(text) {
+    if (typeof text !== 'string' || S.transcript === text) return;
+    S.transcript = text;
+    if (trEdit.value !== text) trEdit.value = text;
+    updateCounters();
+    updateGoMeta();
+    syncDraftMeta();
+  }
+
   async function runTranscription(statusNote) {
     if (!S.blob || S.transcribing) return;
     const seq = ++asrSeq;
@@ -859,6 +983,7 @@ export async function render(page, params) {
     $('btn-analyze').disabled = true;
     setSpeechStatus('on', statusNote || '正在转写…');
     setAsrProgress(6, statusNote || '正在准备转写…', false);
+    startAsrClock();
     syncUI();
     try {
       const modelKey = $('asr-model')?.value || DEFAULT_ASR_MODEL;
@@ -874,6 +999,9 @@ export async function render(page, params) {
             setAsrProgress(10 + (p.percent || 0) * 0.28, p.text || '正在准备语音模型…', false);
             setSpeechStatus('on', '正在准备本地语音模型…');
           } else if (p.phase === 'asr') {
+            // 边听边出字：已经听完的段落先填进来（同时落进草稿），不用干等全部结束
+            if (p.partial) applyAsrPartial(p.partial);
+            else if (p.percent === 0 && typeof p.partial === 'string' && S.transcript) applyAsrPartial('');
             const known = typeof p.percent === 'number';
             setAsrProgress(known ? 42 + p.percent * 0.53 : 42, p.text || '正在听写…', !known);
             setSpeechStatus('on', p.text || '正在听写…');
@@ -885,6 +1013,7 @@ export async function render(page, params) {
       S.transcript = res.text || '';
       trEdit.value = S.transcript;
       setAsrProgress(null);
+      stopAsrClock();
       syncDraftMeta(true); // 讲稿落进草稿：刷新/崩溃后找回视频时，讲稿也一起回来
       if (S.transcript) {
         const c = counters(S.transcript, S.durationSec);
@@ -897,9 +1026,11 @@ export async function render(page, params) {
     } catch (e) {
       if (seq !== asrSeq || unmounted) return;
       setAsrProgress(null);
+      stopAsrClock();
+      syncDraftMeta(true);
       const msg = e?.message || String(e);
       setSpeechStatus('warn', `自动转写失败：${msg}`);
-      toast(`自动转写失败：${msg}`, 'err', 6500);
+      toast(`自动转写失败：${msg}。视频还在草稿里，可以再点「重新转写」重试`, 'err', 6500);
     } finally {
       if (seq === asrSeq && !unmounted) {
         S.transcribing = false;
@@ -1213,23 +1344,42 @@ export async function render(page, params) {
   };
   document.addEventListener('keydown', keyHandler);
 
-  /** 上次导入的视频还在草稿里就自动接回来：回到回放 + 讲稿（含已转写的文字），不用重新导入 */
+  /** 上次的录制 / 导入还在草稿里就自动接回来：回到回放 + 讲稿（含已转写的文字），不用重新录 / 导入 */
   async function restoreDraft() {
     const m = readDraftMeta();
     if (!m || S.blob) return false;
     let blob = null;
+    let fromParts = false;
     try { blob = await getVideo(DRAFT_VIDEO_KEY); } catch { blob = null; }
+    if (blob && !blob.size) blob = null;
+    // 整段草稿不存在（比如录制中途崩溃、还没走到停止）：用边录边存的分片拼回来
+    if (!blob && Number(m.parts) > 0) {
+      const list = [];
+      for (let i = 0; i < Number(m.parts); i++) {
+        let c = null;
+        try { c = await getVideo(draftPartKey(i)); } catch { c = null; }
+        if (c && c.size) list.push(c);
+      }
+      if (list.length) {
+        blob = new Blob(list, { type: m.mime || (m.audioOnly ? 'audio/webm' : 'video/webm') });
+        fromParts = true;
+      }
+    }
     if (unmounted) return false;
-    if (!blob) {
+    if (!blob || !blob.size) {
       writeDraftMeta(null);
-      toast('上次导入的视频没能找回来（本地缓存可能被清了），重新导入一次就行', 'err', 4600);
+      await delVideoByPrefix(DRAFT_PART_PREFIX);
+      toast('上次的录制 / 视频没能找回来（本地缓存可能被清了），重新录一次或导入一次就行', 'err', 4600);
       return false;
     }
     asrSeq++;
     releaseCamera();
     S.typedMode = false;
     S.blob = blob;
-    S.importName = m.name || '导入的讲解';
+    S.draftKind = m.kind === 'record' ? 'record' : 'import';
+    S.draftName = m.name || '';
+    S.draftParts = fromParts ? (Number(m.parts) || 0) : 0;
+    S.importName = S.draftKind === 'import' ? (m.name || '导入的讲解') : '';
     S.audioOnly = !!m.audioOnly || /^audio\//.test(blob.type || '');
     S.transcript = m.transcript || '';
     S.speechFinal = S.transcript; S.interim = '';
@@ -1250,10 +1400,21 @@ export async function render(page, params) {
     syncUI();
     hidePlace();
     updateGoMeta();
+    const isRec = S.draftKind === 'record';
+    const mediaWord = S.audioOnly ? '录音' : '视频';
+    if (fromParts) {
+      // 把拼好的分片合并存回整段，下次恢复更快；同时保持草稿元信息里讲稿 / 时长是最新的
+      draftChain = draftChain.catch(() => {}).then(async () => {
+        try { await putVideo(DRAFT_VIDEO_KEY, blob); S.draftParts = 0; writeDraftMeta(draftMetaFromState({ parts: 0 })); await delVideoByPrefix(DRAFT_PART_PREFIX); } catch { /* ignore */ }
+      });
+      setSpeechStatus('warn', `上次${isRec ? '录制' : '导入'}中途断了，已恢复已存下的部分（约 ${Math.max(1, Math.round(S.durationSec))} 秒）；可以接着校对、重新转写或让 AI 听`);
+      toast(`已恢复上次中断的${isRec ? '录制' : '文件'}（约 ${Math.max(1, Math.round(S.durationSec))} 秒），内容没有丢`);
+      return true;
+    }
     setSpeechStatus('idle', S.transcript
-      ? '已找回上次导入的视频和讲稿，接着校对或让 AI 听'
-      : '已找回上次导入的视频；讲稿还没转写，点「重新转写」听写一遍');
-    toast(S.transcript ? '上次导入的视频和讲稿都还在，接着来' : '上次导入的视频还在，讲稿还没转写');
+      ? `已找回上次${isRec ? '录制' : '导入'}的${mediaWord}和讲稿，接着校对或让 AI 听`
+      : `已找回上次${isRec ? '录制' : '导入'}的${mediaWord}；讲稿还没转写，点「重新转写」听写一遍`);
+    toast(S.transcript ? `上次的${isRec ? '录制' : '文件'}和讲稿都还在，接着来` : `上次的${mediaWord}还在，讲稿还没转写`);
     return true;
   }
 
@@ -1291,6 +1452,7 @@ export async function render(page, params) {
 export function unmount() {
   unmounted = true;
   asrSeq++;
+  stopAsrClock();
   if (S.analyzeTimer) { clearInterval(S.analyzeTimer); S.analyzeTimer = null; }
   if (S.analyzeMask) { S.analyzeMask.remove(); S.analyzeMask = null; }
   if (S.notesTimer) { clearTimeout(S.notesTimer); S.notesTimer = null; }

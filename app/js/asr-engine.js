@@ -81,7 +81,7 @@ export function isModelLoaded(model = DEFAULT_ASR_MODEL) {
 /**
  * 听写一段 16kHz 单声道音频。
  * @param {Float32Array} audio
- * @param {{ model?: string, onModelProgress?: (p: object) => void, onChunk?: (done: number, total: number) => void }} opts
+ * @param {{ model?: string, onModelProgress?: (p: object) => void, onChunk?: (done: number, total: number, text: string) => void }} opts
  * @returns {Promise<{ text: string, chunks: number }>}
  */
 export async function transcribeAudio(audio, { model = DEFAULT_ASR_MODEL, onModelProgress, onChunk } = {}) {
@@ -90,13 +90,16 @@ export async function transcribeAudio(audio, { model = DEFAULT_ASR_MODEL, onMode
   const CHUNK = CHUNK_SEC * SAMPLE_RATE;
   const total = Math.max(1, Math.ceil(audio.length / CHUNK));
   const parts = [];
+  let partial = '';
   for (let i = 0; i < total; i++) {
     const seg = audio.subarray(i * CHUNK, Math.min(audio.length, (i + 1) * CHUNK));
     const out = await pipe(seg, { language: 'chinese', task: 'transcribe' });
     const part = String(out?.text || '').trim();
     if (part) parts.push(part);
-    try { onChunk?.(i + 1, total); } catch { /* ignore */ }
+    // 每听完一段就把「到目前为止的文字」交出去：界面边听边出字，草稿也能同步保存；
+    // 就算中途浏览器崩了，已经听出来的部分也不会白费。
+    partial = toSimplified(parts.join(' ').replace(/\s+/g, ' ').trim());
+    try { onChunk?.(i + 1, total, partial); } catch { /* ignore */ }
   }
-  const text = toSimplified(parts.join(' ').replace(/\s+/g, ' ').trim());
-  return { text, chunks: total };
+  return { text: partial, chunks: total };
 }

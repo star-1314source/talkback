@@ -1168,13 +1168,40 @@ export async function putVideo(key, blob) {
 }
 
 export async function getVideo(key) {
+  // 注意：不能直接把 IDBRequest 交给 withStore 去读 .result——键不存在时它会返回
+  // IDBRequest 对象本身（truthy），让「没有草稿」被误判成「有草稿、但没有 size」。
   try {
-    return await withStore('readonly', (s) => s.get(key));
-  } catch { return null; }
+    const db = await openDB();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readonly');
+      let val;
+      const rq = tx.objectStore(STORE).get(key);
+      rq.onsuccess = () => { val = rq.result; };
+      tx.oncomplete = () => { db.close(); resolve(val); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    });
+  } catch { return undefined; }
 }
 
 export async function delVideo(key) {
   try { await withStore('readwrite', (s) => s.delete(key)); } catch { /* ignore */ }
+}
+
+/** 删除所有以 prefix 开头的视频键（用于清理录制草稿分片） */
+export async function delVideoByPrefix(prefix) {
+  try {
+    await withStore('readwrite', (s) => {
+      const rq = s.openKeyCursor();
+      rq.onsuccess = () => {
+        const cur = rq.result;
+        if (!cur) return;
+        if (typeof cur.key === 'string' && cur.key.startsWith(prefix)) {
+          try { s.delete(cur.key); } catch { /* ignore */ }
+        }
+        cur.continue();
+      };
+    });
+  } catch { /* ignore */ }
 }
 
 // ------------------------------ 统计 / 备份 ------------------------------

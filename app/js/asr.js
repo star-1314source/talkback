@@ -105,7 +105,7 @@ export async function transcribeBlob(blob, { model = DEFAULT_ASR_MODEL, onProgre
         } else if (p.phase === 'asr') {
           const pct = p.total ? Math.round((p.done / p.total) * 100) : 0;
           onProgress({
-            phase: 'asr', percent: pct,
+            phase: 'asr', percent: pct, partial: p.text || '',
             text: `模型就绪，正在听写第 ${p.done}/${p.total} 段（共 ${Math.round(duration)} 秒）…`,
           });
         }

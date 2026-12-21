@@ -14,7 +14,7 @@ self.onmessage = (e) => {
       const { text } = await transcribeAudio(audio, {
         model,
         onModelProgress: (p) => self.postMessage({ id, type: 'progress', phase: 'model', ...p }),
-        onChunk: (done, total) => self.postMessage({ id, type: 'progress', phase: 'asr', done, total }),
+        onChunk: (done, total, text) => self.postMessage({ id, type: 'progress', phase: 'asr', done, total, text }),
       });
       self.postMessage({ id, type: 'done', text });
     } catch (err) {

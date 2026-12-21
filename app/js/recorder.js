@@ -115,6 +115,7 @@ export class StudioRecorder {
     if (mime) opts.mimeType = mime;
     if (!this.audioOnly) opts.videoBitsPerSecond = 2400000;
     this.chunks = [];
+    this._backedUp = 0;
     this.rec = new MediaRecorder(this.stream, opts);
     this.rec.ondataavailable = (e) => { if (e.data && e.data.size) this.chunks.push(e.data); };
     this.rec.onerror = (e) => { this.emit('onError', `录制出错：${(e.error && e.error.name) || '未知错误'}`); };
@@ -179,12 +180,24 @@ export class StudioRecorder {
     }
     this.rec = null;
     this.chunks = [];
+    this._backedUp = 0;
     this.elapsedMs = 0;
     this.finalText = '';
     this.interimText = '';
     this.emit('onTick', 0);
     this.emit('onSpeech', { final: '', interim: '' });
     this.setState('ready');
+  }
+
+  /**
+   * 取出自上次调用以来新产生的录制分片（不离开录制缓冲，不会影响最终成片）。
+   * 供页面把它写进 IndexedDB 草稿：边录边存，录制中途刷新 / 崩溃也不至于整段丢掉。
+   */
+  takeFreshChunks() {
+    const start = this._backedUp || 0;
+    const fresh = this.chunks.slice(start);
+    this._backedUp = this.chunks.length;
+    return fresh;
   }
 
   // ------------------------------ 语音转写 ------------------------------
